@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/GM-Tomas/base_project_go/internal/application/dto"
 	"github.com/GM-Tomas/base_project_go/internal/domain/model"
 	"github.com/GM-Tomas/base_project_go/internal/domain/port/inbound"
+	domainService "github.com/GM-Tomas/base_project_go/internal/domain/service"
 	appErrors "github.com/GM-Tomas/base_project_go/internal/errors"
 	"github.com/GM-Tomas/base_project_go/internal/parallel"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -133,17 +135,28 @@ type HoldingsListOutput struct {
 	TotalUsd float64               `json:"totalUsd"`
 }
 
+type InstrumentInput struct {
+	Kind          string  `json:"kind" jsonschema:"Asset market type: CRYPTO (BTC, ETH, SOL, USDT), STOCK (US or international equities/ETFs like NVDA, AAPL, SPY, CSPX.L), CEDEAR (BYMA CEDEARs like AAPL, MELI, SPY), ARG_ON (Argentine corporate bonds/ONs like AEC3D, YMCQO; priced per 100 nominal units), ARG_BOND (Argentine sovereign bonds like AL30, AL30D, GD30D; per 100 nominal units), ARG_NOTE (Argentine Treasury notes/LECAPs; per 100 nominal units), ARG_STOCK (BYMA local equities like GGAL, YPFD), or FX (ARS cash converted at Argentine dollar rate, or USD)."`
+	Symbol        string  `json:"symbol" jsonschema:"Ticker symbol in uppercase (e.g. BTC, AAPL, AEC3D, AL30D, NVDA, CSPX.L, ARS)."`
+	QuoteCurrency string  `json:"quoteCurrency,omitempty" jsonschema:"Optional quote currency override: USD or ARS (inferred automatically when omitted)."`
+	PricingUnit   int     `json:"pricingUnit,omitempty" jsonschema:"Optional nominal pricing unit: 1 or 100 (defaults to 100 for ARG_ON, ARG_BOND, ARG_NOTE; 1 for all others)."`
+	FxRate        *string `json:"fxRate,omitempty" jsonschema:"Optional per-holding ARS->USD rate override: MEP, CCL, BLUE, OFICIAL, or CRIPTO."`
+}
+
 type CreateHoldingItem struct {
-	Name              string   `json:"name" jsonschema:"Asset or account position name (e.g. S&P 500 ETF, Bitcoin, Checking USD)."`
-	AssetClass        string   `json:"assetClass" jsonschema:"Asset class name (e.g. Cash, Fixed Income, Index Fund, Equity, Crypto, or a custom class)."`
-	Platform          string   `json:"platform" jsonschema:"Platform, broker, bank, or wallet name (e.g. Interactive Brokers, Binance)."`
-	ValueUsd          float64  `json:"valueUsd" jsonschema:"Current position value in USD (>= 0)."`
-	ExpectedReturnPct *float64 `json:"expectedReturnPct,omitempty" jsonschema:"Optional expected annual return percentage (-100 to 100)."`
+	Name              string           `json:"name" jsonschema:"Asset or account position name (e.g. S&P 500 ETF, Bitcoin, ON YPF AEC3D, Checking USD)."`
+	AssetClass        string           `json:"assetClass" jsonschema:"Asset class name (e.g. Cash, Fixed Income, Index Fund, Equity, Crypto, or a custom class)."`
+	Platform          string           `json:"platform" jsonschema:"Platform, broker, bank, or wallet name (e.g. Interactive Brokers, Binance, PPI, IOL, Balanz, Mercado Pago)."`
+	ValueUsd          float64          `json:"valueUsd,omitempty" jsonschema:"Current position value in USD (>= 0). Required for MANUAL holdings; omit (or pass optional fallback) for MARKET holdings whose value is computed live."`
+	PricingMode       string           `json:"pricingMode,omitempty" jsonschema:"MANUAL (default fixed valueUsd) or MARKET (near-real-time value computed from quantity and instrument). Auto-set to MARKET when both quantity and instrument are provided."`
+	Quantity          *float64         `json:"quantity,omitempty" jsonschema:"Number of units held (required for MARKET holdings; up to 8 decimals; raw nominal units for Argentine bonds/ONs)."`
+	Instrument        *InstrumentInput `json:"instrument,omitempty" jsonschema:"Market instrument metadata (required for MARKET holdings)."`
+	ExpectedReturnPct *float64         `json:"expectedReturnPct,omitempty" jsonschema:"Optional expected annual return percentage (-100 to 100)."`
 }
 
 type CreateHoldingsInput struct {
 	Items  []CreateHoldingItem `json:"items" jsonschema:"One or more holdings to create (1 to 100 items)."`
-	DryRun bool                `json:"dryRun,omitempty" jsonschema:"When true, validates all items and quota and returns the preview total without writing to the database."`
+	DryRun bool                `json:"dryRun,omitempty" jsonschema:"When true, validates all items and quota and returns the preview total (valuing MARKET items live) without writing to the database."`
 }
 
 type CreateHoldingsOutput struct {
@@ -154,16 +167,19 @@ type CreateHoldingsOutput struct {
 }
 
 type UpdateHoldingInput struct {
-	Id                  string   `json:"id" jsonschema:"Holding UUID to update."`
-	Name                *string  `json:"name,omitempty" jsonschema:"New holding name."`
-	AssetClass          *string  `json:"assetClass,omitempty" jsonschema:"New asset class name."`
-	Platform            *string  `json:"platform,omitempty" jsonschema:"New platform name."`
-	ValueUsd            *float64 `json:"valueUsd,omitempty" jsonschema:"New USD value (>= 0). Changing value records a ledger movement."`
-	ValueChangeReason   string   `json:"valueChangeReason,omitempty" jsonschema:"Why valueUsd changed: MARKET (gain/loss, default), CASH_FLOW (deposit/withdrawal), or CORRECTION (adjustment)."`
-	OccurredAt          string   `json:"occurredAt,omitempty" jsonschema:"When the value change happened: YYYY-MM-DD or RFC 3339 timestamp (defaults to now)."`
-	Note                string   `json:"note,omitempty" jsonschema:"Optional note attached to the recorded value-change movement."`
-	ExpectedReturnPct   *float64 `json:"expectedReturnPct,omitempty" jsonschema:"Expected annual return percentage (-100 to 100)."`
-	ClearExpectedReturn bool     `json:"clearExpectedReturn,omitempty" jsonschema:"Set true to clear expectedReturnPct so the holding inherits its asset class default."`
+	Id                  string           `json:"id" jsonschema:"Holding UUID to update."`
+	Name                *string          `json:"name,omitempty" jsonschema:"New holding name."`
+	AssetClass          *string          `json:"assetClass,omitempty" jsonschema:"New asset class name."`
+	Platform            *string          `json:"platform,omitempty" jsonschema:"New platform name."`
+	ValueUsd            *float64         `json:"valueUsd,omitempty" jsonschema:"New USD value (>= 0). Changing value records a ledger movement."`
+	PricingMode         *string          `json:"pricingMode,omitempty" jsonschema:"Switch pricing mode: MANUAL or MARKET."`
+	Quantity            *float64         `json:"quantity,omitempty" jsonschema:"New unit count for a MARKET holding (recalculates live USD value and logs a movement)."`
+	Instrument          *InstrumentInput `json:"instrument,omitempty" jsonschema:"New or updated market instrument metadata for a MARKET holding."`
+	ValueChangeReason   string           `json:"valueChangeReason,omitempty" jsonschema:"Why valueUsd/quantity changed: MARKET (gain/loss, default), CASH_FLOW (deposit/withdrawal), or CORRECTION (adjustment)."`
+	OccurredAt          string           `json:"occurredAt,omitempty" jsonschema:"When the value change happened: YYYY-MM-DD or RFC 3339 timestamp (defaults to now)."`
+	Note                string           `json:"note,omitempty" jsonschema:"Optional note attached to the recorded value-change movement."`
+	ExpectedReturnPct   *float64         `json:"expectedReturnPct,omitempty" jsonschema:"Expected annual return percentage (-100 to 100)."`
+	ClearExpectedReturn bool             `json:"clearExpectedReturn,omitempty" jsonschema:"Set true to clear expectedReturnPct so the holding inherits its asset class default."`
 }
 
 type ExpectedReturnInput struct {
@@ -325,6 +341,7 @@ type UpdatePreferencesInput struct {
 	DefaultView           *string   `json:"defaultView,omitempty" jsonschema:"Initial app view: dashboard, platforms, assets, debts, estimate, history, or settings."`
 	HistoryPeriod         *string   `json:"historyPeriod,omitempty" jsonschema:"Default History period: 1M, 3M, 6M, YTD, 1Y, 3Y, or ALL."`
 	Language              *string   `json:"language,omitempty" jsonschema:"Interface language: auto, en, or es."`
+	ArsFxRate             *string   `json:"arsFxRate,omitempty" jsonschema:"Default Argentine dollar rate for ARS->USD conversion: AUTO (CCL for CEDEARs, MEP for others), MEP, CCL, BLUE, OFICIAL, or CRIPTO."`
 }
 
 func registerTools(server *sdkmcp.Server, deps Dependencies) {
@@ -386,7 +403,7 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 	sdkmcp.AddTool(server, &sdkmcp.Tool{
 		Name:        "create_holdings",
 		Title:       "Create Holdings",
-		Description: "Creates one or more asset holdings (1 to 100 at once), automatically creating any new platform and recording OPENING ledger movements. Set dryRun=true to validate and preview totals before saving.",
+		Description: "Creates one or more asset holdings (1 to 100 at once), automatically creating any new platform and recording OPENING ledger movements. Supports both MANUAL (fixed valueUsd) and MARKET (live-priced from quantity + instrument) holdings. Set dryRun=true to validate and preview totals (including live prices) before saving.",
 		Annotations: writeTool("Create Holdings", false),
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in CreateHoldingsInput) (*sdkmcp.CallToolResult, CreateHoldingsOutput, error) {
 		userId, err := requireUser(ctx)
@@ -405,7 +422,7 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 		}
 
 		var valErrors []appErrors.ValidationError
-		addedTotal := decimal.Zero
+		prepared := make([]preparedCreateItem, len(in.Items))
 		for i, item := range in.Items {
 			prefix := fmt.Sprintf("items[%d]", i)
 			if _, err := model.NormalizeHoldingName(item.Name); err != nil {
@@ -417,15 +434,59 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 			if _, err := model.NewPlatformName(item.Platform); err != nil {
 				valErrors = append(valErrors, appErrors.ValidationError{Field: prefix + ".platform", Message: err.Error()})
 			}
+			var moneyVal model.Money
 			if !inRange(item.ValueUsd, 0, maxHoldingValueUsd) {
 				valErrors = append(valErrors, appErrors.ValidationError{Field: prefix + ".valueUsd", Message: "valueUsd must be between 0 and 1000000000000000"})
 			} else if money, err := model.NewMoneyFromFloat(item.ValueUsd); err != nil {
 				valErrors = append(valErrors, appErrors.ValidationError{Field: prefix + ".valueUsd", Message: err.Error()})
 			} else {
-				addedTotal = addedTotal.Add(money.Amount())
+				moneyVal = money
 			}
 			if item.ExpectedReturnPct != nil && !validReturn(*item.ExpectedReturnPct) {
 				valErrors = append(valErrors, appErrors.ValidationError{Field: prefix + ".expectedReturnPct", Message: model.ErrExpectedReturnOutOfRange.Error()})
+			}
+
+			rawMode := strings.TrimSpace(item.PricingMode)
+			if rawMode == "" && item.Quantity != nil && item.Instrument != nil {
+				rawMode = string(model.PricingModeMarket)
+			}
+			mode, modeErr := model.ParsePricingMode(rawMode)
+			if modeErr != nil {
+				valErrors = append(valErrors, appErrors.ValidationError{Field: prefix + ".pricingMode", Message: modeErr.Error()})
+			}
+
+			var (
+				qtyDec    decimal.Decimal
+				instIn    *inbound.InstrumentInput
+				instModel *model.Instrument
+			)
+			if mode == model.PricingModeMarket {
+				if item.Quantity == nil {
+					valErrors = append(valErrors, appErrors.ValidationError{Field: prefix + ".quantity", Message: model.ErrQuantityRequired.Error()})
+				} else if q, err := model.NewQuantityFromFloat(*item.Quantity); err != nil {
+					valErrors = append(valErrors, appErrors.ValidationError{Field: prefix + ".quantity", Message: err.Error()})
+				} else {
+					qtyDec = q
+				}
+				if item.Instrument == nil {
+					valErrors = append(valErrors, appErrors.ValidationError{Field: prefix + ".instrument", Message: model.ErrInstrumentRequired.Error()})
+				} else {
+					inInst, mInst, iErrs := validateMCPInstrument(prefix, *item.Instrument)
+					valErrors = append(valErrors, iErrs...)
+					instIn = &inInst
+					if len(iErrs) == 0 {
+						instModel = &mInst
+					}
+				}
+			}
+
+			prepared[i] = preparedCreateItem{
+				item:      item,
+				mode:      mode,
+				moneyVal:  moneyVal,
+				qty:       qtyDec,
+				instInput: instIn,
+				instModel: instModel,
 			}
 		}
 		if len(valErrors) > 0 {
@@ -445,6 +506,7 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 		}
 
 		if in.DryRun {
+			addedTotal := previewDryRunTotal(ctx, deps, userId, prepared)
 			return nil, CreateHoldingsOutput{
 				DryRun:        true,
 				Created:       []dto.HoldingResponse{},
@@ -455,14 +517,17 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 
 		created := make([]dto.HoldingResponse, 0, len(in.Items))
 		actualTotal := decimal.Zero
-		for _, item := range in.Items {
+		for _, p := range prepared {
 			h, err := deps.Holdings.CreateHolding(ctx, inbound.CreateHoldingCommand{
 				UserId:            userId,
-				Name:              item.Name,
-				AssetClass:        item.AssetClass,
-				Platform:          item.Platform,
-				ValueUsd:          item.ValueUsd,
-				ExpectedReturnPct: item.ExpectedReturnPct,
+				Name:              p.item.Name,
+				AssetClass:        p.item.AssetClass,
+				Platform:          p.item.Platform,
+				ValueUsd:          p.item.ValueUsd,
+				PricingMode:       string(p.mode),
+				Quantity:          p.item.Quantity,
+				Instrument:        p.instInput,
+				ExpectedReturnPct: p.item.ExpectedReturnPct,
 			})
 			if err != nil {
 				return nil, CreateHoldingsOutput{}, toolError(ctx, err)
@@ -483,7 +548,7 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 	sdkmcp.AddTool(server, &sdkmcp.Tool{
 		Name:        "update_holding",
 		Title:       "Update Holding",
-		Description: "Updates an existing holding's name, assetClass, platform, valueUsd, or expectedReturnPct. Only fields supplied are modified. When valueUsd changes, valueChangeReason controls whether it is logged as MARKET (gain/loss), CASH_FLOW (deposit/withdrawal), or CORRECTION.",
+		Description: "Updates an existing holding's name, assetClass, platform, valueUsd, pricingMode, quantity, instrument, or expectedReturnPct. Only fields supplied are modified. When valueUsd or quantity changes, valueChangeReason controls whether it is logged as MARKET (gain/loss), CASH_FLOW (deposit/withdrawal), or CORRECTION.",
 		Annotations: writeTool("Update Holding", false),
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in UpdateHoldingInput) (*sdkmcp.CallToolResult, dto.HoldingResponse, error) {
 		userId, err := requireUser(ctx)
@@ -511,6 +576,28 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 			} else {
 				cmd.ValueUsd = in.ValueUsd
 			}
+		}
+		if in.PricingMode != nil {
+			if strings.TrimSpace(*in.PricingMode) == "" {
+				problems = append(problems, appErrors.ValidationError{Field: "pricingMode", Message: model.ErrUnknownPricingMode.Error()})
+			} else if _, err := model.ParsePricingMode(*in.PricingMode); err != nil {
+				problems = append(problems, appErrors.ValidationError{Field: "pricingMode", Message: err.Error()})
+			} else {
+				cmd.PricingMode = in.PricingMode
+			}
+		}
+		if in.Quantity != nil {
+			if _, err := model.NewQuantityFromFloat(*in.Quantity); err != nil {
+				problems = append(problems, appErrors.ValidationError{Field: "quantity", Message: err.Error()})
+			} else {
+				v := *in.Quantity
+				cmd.Quantity = inbound.Change[float64]{Set: true, Value: &v}
+			}
+		}
+		if in.Instrument != nil {
+			instIn, _, iErrs := validateMCPInstrument("", *in.Instrument)
+			problems = append(problems, iErrs...)
+			cmd.Instrument = inbound.Change[inbound.InstrumentInput]{Set: true, Value: &instIn}
 		}
 		if strings.TrimSpace(in.OccurredAt) != "" {
 			at, ok := parseWhen(strings.TrimSpace(in.OccurredAt), noon)
@@ -1348,7 +1435,7 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 	sdkmcp.AddTool(server, &sdkmcp.Tool{
 		Name:        "get_preferences",
 		Title:       "Get User Preferences",
-		Description: "Returns the user's saved Estimate defaults, automatic monthly snapshot setting, initial view, History period, and language.",
+		Description: "Returns the user's saved Estimate defaults, automatic monthly snapshot setting, initial view, History period, language, and default Argentine FX rate (arsFxRate).",
 		Annotations: readOnlyTool("Get User Preferences"),
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, _ EmptyInput) (*sdkmcp.CallToolResult, dto.PreferencesDocument, error) {
 		userId, err := requireUser(ctx)
@@ -1366,7 +1453,7 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 	sdkmcp.AddTool(server, &sdkmcp.Tool{
 		Name:        "update_preferences",
 		Title:       "Update User Preferences",
-		Description: "Updates one or more user preferences (Estimate defaults, autoSnapshot, defaultView, historyPeriod, language), keeping unspecified fields as currently saved.",
+		Description: "Updates one or more user preferences (Estimate defaults, autoSnapshot, defaultView, historyPeriod, language, arsFxRate), keeping unspecified fields as currently saved.",
 		Annotations: writeTool("Update User Preferences", true),
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in UpdatePreferencesInput) (*sdkmcp.CallToolResult, dto.PreferencesDocument, error) {
 		userId, err := requireUser(ctx)
@@ -1411,6 +1498,9 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 		if in.Language != nil {
 			doc.Language = *in.Language
 		}
+		if in.ArsFxRate != nil {
+			doc.ArsFxRate = *in.ArsFxRate
+		}
 
 		saved, err := deps.Preferences.ReplacePreferences(ctx, userId, inbound.PreferencesCommand{
 			Estimate: inbound.EstimatePreferencesCommand{
@@ -1434,3 +1524,162 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 		return nil, toPreferencesDocument(saved), nil
 	})
 }
+
+type preparedCreateItem struct {
+	item      CreateHoldingItem
+	mode      model.PricingMode
+	moneyVal  model.Money
+	qty       decimal.Decimal
+	instInput *inbound.InstrumentInput
+	instModel *model.Instrument
+}
+
+func validateMCPInstrument(prefix string, in InstrumentInput) (inbound.InstrumentInput, model.Instrument, []appErrors.ValidationError) {
+	field := func(sub string) string {
+		if prefix == "" {
+			return "instrument." + sub
+		}
+		return prefix + ".instrument." + sub
+	}
+
+	var errs []appErrors.ValidationError
+	kind, err := model.ParseAssetKind(in.Kind)
+	if err != nil {
+		errs = append(errs, appErrors.ValidationError{Field: field("kind"), Message: err.Error()})
+	}
+	sym, err := model.NormalizeSymbol(in.Symbol)
+	if err != nil {
+		errs = append(errs, appErrors.ValidationError{Field: field("symbol"), Message: err.Error()})
+	}
+	ccy, err := model.ParseQuoteCurrency(in.QuoteCurrency)
+	if err != nil {
+		errs = append(errs, appErrors.ValidationError{Field: field("quoteCurrency"), Message: err.Error()})
+	}
+	if in.PricingUnit != 0 && in.PricingUnit != 1 && in.PricingUnit != 100 {
+		errs = append(errs, appErrors.ValidationError{Field: field("pricingUnit"), Message: model.ErrInvalidPricingUnit.Error()})
+	}
+	var fxPtr *model.FXRateType
+	if in.FxRate != nil && strings.TrimSpace(*in.FxRate) != "" {
+		r, err := model.ParseFXRateType(*in.FxRate)
+		if err != nil {
+			errs = append(errs, appErrors.ValidationError{Field: field("fxRate"), Message: err.Error()})
+		} else {
+			fxPtr = &r
+		}
+	}
+
+	cmdInput := inbound.InstrumentInput{
+		Kind:          in.Kind,
+		Symbol:        in.Symbol,
+		QuoteCurrency: in.QuoteCurrency,
+		PricingUnit:   in.PricingUnit,
+		FxRate:        in.FxRate,
+	}
+	if len(errs) > 0 {
+		return cmdInput, model.Instrument{}, errs
+	}
+	instModel, err := model.NewInstrument(kind, sym, ccy, in.PricingUnit, fxPtr)
+	if err != nil {
+		errs = append(errs, appErrors.ValidationError{Field: field("symbol"), Message: err.Error()})
+		return cmdInput, model.Instrument{}, errs
+	}
+	return cmdInput, instModel, nil
+}
+
+// previewDryRunTotal sums MANUAL items and live-values MARKET items when deps.Market is wired,
+// falling back to each item's valueUsd if a live quote is unavailable.
+func previewDryRunTotal(
+	ctx context.Context,
+	deps Dependencies,
+	userId model.UserId,
+	items []preparedCreateItem,
+) decimal.Decimal {
+	total := decimal.Zero
+	var (
+		marketIdx []int
+		keys      []model.InstrumentKey
+		seenKey   = make(map[model.InstrumentKey]bool)
+		needFX    bool
+	)
+	for i, p := range items {
+		if p.mode != model.PricingModeMarket || p.instModel == nil || deps.Market == nil {
+			total = total.Add(p.moneyVal.Amount())
+			continue
+		}
+		marketIdx = append(marketIdx, i)
+		inst := *p.instModel
+		if inst.Kind == model.AssetKindFX {
+			if strings.EqualFold(inst.Symbol, model.CurrencyARS) {
+				needFX = true
+			}
+			continue
+		}
+		if inst.QuoteCurrency == model.CurrencyARS || inst.Kind.IsBYMA() {
+			needFX = true
+		}
+		k := inst.Key()
+		if !seenKey[k] {
+			seenKey[k] = true
+			keys = append(keys, k)
+		}
+	}
+	if len(marketIdx) == 0 {
+		return total
+	}
+
+	pref := model.ArsFxRateAuto
+	if deps.Preferences != nil {
+		if prefs, err := deps.Preferences.GetPreferences(ctx, userId); err == nil && prefs.ArsFxRate != "" {
+			pref = prefs.ArsFxRate
+		}
+	}
+
+	quotesByKey := make(map[model.InstrumentKey]model.Quote, len(keys))
+	var fxRates model.FXRates
+	haveFX := false
+	if len(keys) > 0 {
+		if res, err := deps.Market.GetQuotes(ctx, keys, nil, false); err == nil {
+			for _, rq := range res.Quotes {
+				quotesByKey[rq.Key] = model.Quote{
+					Key:      rq.Key,
+					Price:    rq.Price,
+					Currency: rq.Currency,
+					Source:   rq.Source,
+					QuotedAt: rq.QuotedAt,
+					Stale:    rq.Stale,
+				}
+			}
+			if res.FXRates != nil {
+				fxRates = *res.FXRates
+				haveFX = true
+			}
+		}
+	}
+	if needFX && !haveFX {
+		if fx, err := deps.Market.GetFXRates(ctx, false); err == nil {
+			fxRates = fx
+		}
+	}
+
+	now := time.Now().UTC()
+	for _, idx := range marketIdx {
+		p := items[idx]
+		qty := p.qty
+		inst := *p.instModel
+		tmp := model.Holding{
+			PricingMode: model.PricingModeMarket,
+			Quantity:    &qty,
+			Instrument:  &inst,
+			Value:       p.moneyVal,
+		}
+		var qPtr *model.Quote
+		if q, ok := quotesByKey[inst.Key()]; ok {
+			qCopy := q
+			qPtr = &qCopy
+		}
+		valued, _ := domainService.ValuateHolding(tmp, qPtr, fxRates, pref, now)
+		total = total.Add(valued.Value.Amount())
+	}
+	return total
+}
+

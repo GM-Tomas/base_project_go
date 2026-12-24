@@ -20,7 +20,9 @@ const domainGuideMarkdown = `# BASE Wealth Management — AI Agent Accounting Gu
 
 ## Choosing the Right Operation
 - **New asset(s) or statement import**: Call ` + "`get_portfolio_overview`" + ` first to avoid duplicating existing holdings. Use ` + "`create_holdings`" + ` (with ` + "`dryRun: true`" + ` first when importing multiple positions from a screenshot, PDF, or CSV).
-- **Updating an existing asset's value**:
+  - For tradable market assets where you know the unit quantity (crypto ` + "`CRYPTO`" + `, US/global stocks or ETFs ` + "`STOCK`" + `, BYMA CEDEARs ` + "`CEDEAR`" + `, Argentine corporate bonds/ONs ` + "`ARG_ON`" + `, sovereign bonds ` + "`ARG_BOND`" + `, Treasury notes ` + "`ARG_NOTE`" + `, Argentine equities ` + "`ARG_STOCK`" + `, or ARS cash ` + "`FX`" + ` with symbol ` + "`ARS`" + `), set ` + "`pricingMode: \"MARKET\"`" + `, ` + "`quantity`" + `, and ` + "`instrument: { kind, symbol }`" + ` so the API values them in near real-time automatically (no manual ` + "`valueUsd`" + ` required; ONs/bonds/notes automatically divide by 100 nominal units).
+  - For non-market assets (fixed USD bank cash, real estate, private investments), use ` + "`pricingMode: \"MANUAL\"`" + ` with ` + "`valueUsd`" + `.
+- **Updating an existing asset's value or quantity**:
   - Market appreciation/depreciation, dividends, or yield -> ` + "`record_movement`" + ` (` + "`GAIN`" + ` / ` + "`LOSS`" + `) or ` + "`update_holding`" + ` with ` + "`valueChangeReason: \"MARKET\"`" + `.
   - Adding fresh savings or withdrawing money -> ` + "`record_movement`" + ` (` + "`DEPOSIT`" + ` / ` + "`WITHDRAWAL`" + `) or ` + "`update_holding`" + ` with ` + "`valueChangeReason: \"CASH_FLOW\"`" + `.
   - Fixing a typo or prior entry error -> ` + "`update_holding`" + ` with ` + "`valueChangeReason: \"CORRECTION\"`" + ` (records an ` + "`ADJUSTMENT`" + ` so performance and saving metrics are not distorted).
@@ -111,7 +113,7 @@ func registerResourcesAndPrompts(server *sdkmcp.Server, deps Dependencies) {
 			Messages: []*sdkmcp.PromptMessage{{
 				Role: "user",
 				Content: &sdkmcp.TextContent{
-					Text: "I want to import or reconcile my positions" + platformHint + ". First call get_portfolio_overview to check existing holdings, platforms, and asset classes. Compare the positions I provide against existing ones: propose create_holdings (using dryRun=true first) for brand-new assets, and update_holding (confirming whether value differences are MARKET, CASH_FLOW, or CORRECTION) for existing ones. Show me the clear USD summary before executing writes.",
+					Text: "I want to import or reconcile my positions" + platformHint + ". First call get_portfolio_overview to check existing holdings, platforms, and asset classes. Compare the positions I provide against existing ones: propose create_holdings (using dryRun=true first, setting pricingMode=\"MARKET\" with quantity and instrument={kind, symbol} for tradable assets like crypto, stocks, CEDEARs, ONs, bonds, notes, or ARS cash, and MANUAL with valueUsd for fixed/non-market positions) for brand-new assets, and update_holding (confirming whether value or quantity differences are MARKET, CASH_FLOW, or CORRECTION) for existing ones. Show me the clear USD summary before executing writes.",
 				},
 			}},
 		}, nil

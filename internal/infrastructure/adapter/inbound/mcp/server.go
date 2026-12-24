@@ -24,7 +24,9 @@ const serverInstructions = `BASE Wealth Management tracks a user's personal bala
 Guidelines:
 - Call get_portfolio_overview (or read wealth://overview) first to see current holdings, debts, asset classes, platforms, and their IDs before updating or recording movements.
 - Platforms appear automatically from holdings (matched case-insensitively) and disappear when their last holding is removed.
-- Editing a holding's valueUsd records a ledger movement in the same transaction: valueChangeReason chooses MARKET (gain/loss, default), CASH_FLOW (deposit/withdrawal), or CORRECTION (adjustment).
+- Live-priced (MARKET) holdings: Whenever the user adds a tradable asset by quantity (crypto like BTC/ETH/SOL, US or global stocks/ETFs like NVDA/AAPL/SPY/CSPX.L, Argentine CEDEARs, Argentine corporate bonds/ONs as ARG_ON, sovereign bonds as ARG_BOND, Treasury notes/LECAPs as ARG_NOTE, BYMA stocks as ARG_STOCK, or Argentine peso cash as FX/ARS), pass pricingMode="MARKET", quantity, and instrument={kind, symbol} in create_holdings or update_holding. The API fetches near-real-time prices and Argentine FX rates automatically (no need to provide valueUsd). Pass raw nominal quantities for ARG_ON/ARG_BOND/ARG_NOTE (the API divides by 100 nominal units automatically).
+- Manual holdings: Use pricingMode="MANUAL" with valueUsd for fixed/non-market positions (real estate, plain USD bank balances, private assets).
+- Editing a holding's valueUsd or quantity records a ledger movement in the same transaction: valueChangeReason chooses MARKET (gain/loss, default), CASH_FLOW (deposit/withdrawal), or CORRECTION (adjustment).
 - Editing a debt's balanceUsd records a ledger movement: balanceChangeReason chooses CORRECTION (default), PAYMENT, CHARGE, or INTEREST.
 - Use create_holdings with dryRun=true to preview batch asset imports (e.g. from statements or screenshots) before committing.`
 
