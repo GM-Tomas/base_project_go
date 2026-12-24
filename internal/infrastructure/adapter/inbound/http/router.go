@@ -2,15 +2,20 @@ package http
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/http/middleware"
+	mcpAdapter "github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/mcp"
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
 type RouterParams struct {
 	AllowedOrigins     []string
+	AuthIssuer         string
+	MCPPublicURL       string
 	JWTValidator       middleware.JWTValidator
+	MCPJWTValidator    middleware.JWTValidator // optional override for /mcp (e.g. OAuth client_id allowlist); defaults to JWTValidator
 	HealthHandler      *HealthHandler
 	HoldingHandler     *HoldingHandler
 	DebtHandler        *DebtHandler
@@ -20,11 +25,21 @@ type RouterParams struct {
 	AssetClassHandler  *AssetClassHandler
 	WealthHandler      *WealthHandler
 	SwaggerHandler     *SwaggerHandler
+	MCPHandler         http.Handler
 	DocsPassword       string // non-empty = docs behind basic auth (user "docs")
 	HideDocs           bool
 	// NoData answers every API route but health with 503: a Vercel preview, which has no database (see
 	// config.Config.Preview). Only HealthHandler is needed then.
 	NoData bool
+}
+
+func isMCPPath(path string) bool {
+	return path == "/mcp" || strings.HasPrefix(path, mcpAdapter.WellKnownProtectedResourcePath)
+}
+
+func writePreviewUnavailable(w http.ResponseWriter, r *http.Request) {
+	middleware.WriteProblem(w, r, http.StatusServiceUnavailable, "preview-without-data", "Service Unavailable",
+		"Preview deployments have no database: previews of the app run on demo data instead.", nil)
 }
 
 func NewRouter(params RouterParams) http.Handler {
@@ -41,13 +56,54 @@ func NewRouter(params RouterParams) http.Handler {
 	r.Use(chimiddleware.ClientIPFromXFFTrustedProxies(1))
 	r.Use(chimiddleware.Logger)
 	r.Use(chimiddleware.Recoverer)
-	r.Use(middleware.CorsMiddleware(params.AllowedOrigins))
+	// Root-level CORS so chi handles OPTIONS preflights before method matching: /api/v1 keeps its strict
+	// frontend origins, while /mcp and its OAuth discovery endpoints accept cross-origin MCP clients.
+	apiCors := middleware.CorsMiddleware(params.AllowedOrigins)
+	mcpCors := mcpAdapter.CorsMiddleware()
+	r.Use(func(next http.Handler) http.Handler {
+		apiNext := apiCors(next)
+		mcpNext := mcpCors(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if isMCPPath(req.URL.Path) {
+				mcpNext.ServeHTTP(w, req)
+				return
+			}
+			apiNext.ServeHTTP(w, req)
+		})
+	})
 	// Per-user financial data: never cached by Vercel/proxies/browsers, never sniffed or framed.
 	r.Use(chimiddleware.SetHeader("Cache-Control", "no-store"))
 	r.Use(chimiddleware.SetHeader("X-Content-Type-Options", "nosniff"))
 	r.Use(chimiddleware.SetHeader("X-Frame-Options", "DENY"))
 	r.Use(chimiddleware.SetHeader("Referrer-Policy", "no-referrer"))
-	r.Use(chimiddleware.RequestSize(64 << 10)) // largest real body (a holding) is well under 1 KB
+	apiLimit := chimiddleware.RequestSize(64 << 10) // largest real REST body (a holding) is well under 1 KB
+	mcpLimit := chimiddleware.RequestSize(mcpAdapter.MaxBodyBytes)
+	r.Use(func(next http.Handler) http.Handler {
+		apiNext := apiLimit(next)
+		mcpNext := mcpLimit(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/mcp" {
+				mcpNext.ServeHTTP(w, req)
+				return
+			}
+			apiNext.ServeHTTP(w, req)
+		})
+	})
+
+	// OAuth 2.0 Protected Resource Metadata (RFC 9728) for MCP client auto-discovery.
+	protectedResource := mcpAdapter.ProtectedResourceHandler(params.AuthIssuer, params.MCPPublicURL)
+	r.Get(mcpAdapter.WellKnownProtectedResourcePath, protectedResource)
+	r.Get(mcpAdapter.WellKnownMCPProtectedResourcePath, protectedResource)
+
+	if params.NoData {
+		r.HandleFunc("/mcp", writePreviewUnavailable)
+	} else if params.MCPHandler != nil {
+		mcpValidator := params.MCPJWTValidator
+		if mcpValidator == nil {
+			mcpValidator = params.JWTValidator
+		}
+		r.With(mcpAdapter.AuthMiddleware(mcpValidator, params.MCPPublicURL)).Handle("/mcp", params.MCPHandler)
+	}
 
 	// Documentation & Swagger UI: public locally; on Vercel only behind DOCS_PASSWORD.
 	if !params.HideDocs {
@@ -70,10 +126,7 @@ func NewRouter(params RouterParams) http.Handler {
 		r.Get("/health", params.HealthHandler.CheckHealth)
 
 		if params.NoData {
-			r.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
-				middleware.WriteProblem(w, r, http.StatusServiceUnavailable, "preview-without-data", "Service Unavailable",
-					"Preview deployments have no database: previews of the app run on demo data instead.", nil)
-			})
+			r.HandleFunc("/*", writePreviewUnavailable)
 			return
 		}
 

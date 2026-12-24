@@ -51,7 +51,7 @@ func TestBuildApp_PreviewNeverConnectsToTheDatabase(t *testing.T) {
 	require.NoError(t, err)
 	defer a.Cleanup()
 
-	for _, path := range []string{"/api/v1/holdings", "/api/v1/wealth/summary", "/api/v1/anything"} {
+	for _, path := range []string{"/api/v1/holdings", "/api/v1/wealth/summary", "/api/v1/anything", "/mcp"} {
 		rec := httptest.NewRecorder()
 		a.Handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, path)
@@ -75,6 +75,7 @@ func TestBuildApp_PreviewNeverConnectsToTheDatabase(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{
+		"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/mcp",
 		"/api/v1/health", "/api/v1/*", "/api/v1/openapi.json",
 		"/docs", "/docs/*", "/docs/openapi.json", "/openapi.json", "/swagger", "/swagger/*",
 	}, routes)
