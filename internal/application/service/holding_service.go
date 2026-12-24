@@ -33,6 +33,7 @@ type HoldingService struct {
 	holdingRepo   outbound.HoldingRepository
 	platformRepo  outbound.PlatformRepository
 	classSettings outbound.AssetClassSettingsRepository
+	valuator      outbound.HoldingValuator
 	ledger        ledger
 	clock         Clock
 }
@@ -59,9 +60,17 @@ func NewHoldingService(
 	}
 }
 
+// WithValuator attaches a live market valuator so MARKET holdings reflect near-real-time prices on read
+// and are valued automatically on create/update.
+func (s *HoldingService) WithValuator(v outbound.HoldingValuator) *HoldingService {
+	s.valuator = v
+	return s
+}
+
 var _ inbound.HoldingUseCase = (*HoldingService)(nil)
 
-// GetAllHoldings reads the holdings and the classes' settings at once.
+// GetAllHoldings reads the holdings and the classes' settings at once, then enriches any MARKET holdings
+// with near-real-time quotes.
 func (s *HoldingService) GetAllHoldings(
 	ctx context.Context,
 	userId model.UserId,
@@ -83,7 +92,14 @@ func (s *HoldingService) GetAllHoldings(
 	if err != nil {
 		return nil, err
 	}
-	return withClassReturns(classes, holdings), nil
+	holdings = withClassReturns(classes, holdings)
+	if s.valuator != nil {
+		holdings, err = s.valuator.ValuateHoldings(ctx, userId, holdings)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return holdings, nil
 }
 
 // classes is how the user set up their classes (only their default returns matter here).
@@ -114,6 +130,11 @@ func (s *HoldingService) CreateHolding(
 		return model.Holding{}, err
 	}
 
+	mode, err := model.ParsePricingMode(command.PricingMode)
+	if err != nil {
+		return model.Holding{}, err
+	}
+
 	moneyVal, err := model.NewMoneyFromFloat(command.ValueUsd)
 	if err != nil {
 		return model.Holding{}, err
@@ -123,10 +144,33 @@ func (s *HoldingService) CreateHolding(
 	if err != nil {
 		return model.Holding{}, err
 	}
+	holding.PricingMode = mode
 	if holding.ExpectedReturnPct, err = expectedReturn(command.ExpectedReturnPct); err != nil {
 		return model.Holding{}, err
 	}
 
+	if mode == model.PricingModeMarket {
+		qty, inst, err := parseMarketFields(command.Quantity, command.Instrument)
+		if err != nil {
+			return model.Holding{}, err
+		}
+		holding.Quantity = &qty
+		holding.Instrument = &inst
+		// Resolve live price before entering the DB transaction so external network I/O never holds a tx open.
+		if s.valuator != nil {
+			valued, live, valErr := s.valuator.ValuateHolding(ctx, command.UserId, holding)
+			if valErr != nil {
+				return model.Holding{}, valErr
+			}
+			if !live && moneyVal.IsZero() && qty.IsPositive() {
+				return model.Holding{}, appErrors.NewMarketDataUnavailableError(
+					fmt.Sprintf("Could not resolve a live price for %s. Check the ticker/kind or provide an initial valueUsd fallback.", inst.Key().String()))
+			}
+			holding = valued
+		}
+	}
+
+	liveQuote := holding.LiveQuote
 	var saved model.Holding
 	err = s.tx.WithinTransaction(ctx, func(ctx context.Context) error {
 		if err := holdingsUnderCap(ctx, s.holdingRepo, command.UserId); err != nil {
@@ -148,12 +192,43 @@ func (s *HoldingService) CreateHolding(
 			return err
 		}
 		saved = withClassReturns(classes, []model.Holding{saved})[0]
+		saved.LiveQuote = liveQuote
 		return nil
 	})
 	if err != nil {
 		return model.Holding{}, err
 	}
 	return saved, nil
+}
+
+func parseMarketFields(qtyPtr *float64, instInput *inbound.InstrumentInput) (decimal.Decimal, model.Instrument, error) {
+	if qtyPtr == nil {
+		return decimal.Zero, model.Instrument{}, model.ErrQuantityRequired
+	}
+	if instInput == nil {
+		return decimal.Zero, model.Instrument{}, model.ErrInstrumentRequired
+	}
+	qty, err := model.NewQuantityFromFloat(*qtyPtr)
+	if err != nil {
+		return decimal.Zero, model.Instrument{}, err
+	}
+	inst, err := parseInstrumentInput(*instInput)
+	if err != nil {
+		return decimal.Zero, model.Instrument{}, err
+	}
+	return qty, inst, nil
+}
+
+func parseInstrumentInput(in inbound.InstrumentInput) (model.Instrument, error) {
+	var fxPtr *model.FXRateType
+	if in.FxRate != nil && *in.FxRate != "" {
+		r, err := model.ParseFXRateType(*in.FxRate)
+		if err != nil {
+			return model.Instrument{}, err
+		}
+		fxPtr = &r
+	}
+	return model.NewInstrument(model.AssetKind(in.Kind), in.Symbol, in.QuoteCurrency, in.PricingUnit, fxPtr)
 }
 
 // expectedReturn is a yearly return as sent (nil: none), checked.
@@ -188,10 +263,13 @@ func (s *HoldingService) UpdateHolding(
 ) (model.Holding, error) {
 	now := s.clock()
 	var (
-		name       *string
-		assetClass *model.AssetClass
-		platform   *model.PlatformName
-		value      *model.Money
+		name        *string
+		assetClass  *model.AssetClass
+		platform    *model.PlatformName
+		value       *model.Money
+		pricingMode *model.PricingMode
+		newQty      *decimal.Decimal
+		newInst     *model.Instrument
 	)
 	if command.Name != nil {
 		n, err := model.NormalizeHoldingName(*command.Name)
@@ -221,6 +299,27 @@ func (s *HoldingService) UpdateHolding(
 		}
 		value = &v
 	}
+	if command.PricingMode != nil {
+		m, err := model.ParsePricingMode(*command.PricingMode)
+		if err != nil {
+			return model.Holding{}, err
+		}
+		pricingMode = &m
+	}
+	if command.Quantity.Set && command.Quantity.Value != nil {
+		q, err := model.NewQuantityFromFloat(*command.Quantity.Value)
+		if err != nil {
+			return model.Holding{}, err
+		}
+		newQty = &q
+	}
+	if command.Instrument.Set && command.Instrument.Value != nil {
+		inst, err := parseInstrumentInput(*command.Instrument.Value)
+		if err != nil {
+			return model.Holding{}, err
+		}
+		newInst = &inst
+	}
 	newReturn, err := expectedReturn(command.ExpectedReturnPct.Value)
 	if err != nil {
 		return model.Holding{}, err
@@ -241,6 +340,26 @@ func (s *HoldingService) UpdateHolding(
 		return model.Holding{}, err
 	}
 
+	// If market fields are changing, pre-resolve live value outside the DB transaction so external HTTP
+	// calls never keep a MongoDB transaction open.
+	var (
+		preValued     *model.Holding
+		preValuedLive bool
+	)
+	marketTouched := pricingMode != nil || command.Quantity.Set || command.Instrument.Set
+	if marketTouched && s.valuator != nil {
+		if existing, findErr := s.holdingRepo.FindById(ctx, command.UserId, command.Id); findErr == nil && existing != nil {
+			candidate, candErr := applyMarketPatch(*existing, pricingMode, command.Quantity.Set, newQty, command.Instrument.Set, newInst)
+			if candErr == nil && candidate.IsMarketPriced() {
+				valued, live, valErr := s.valuator.ValuateHolding(ctx, command.UserId, candidate)
+				if valErr == nil {
+					preValued = &valued
+					preValuedLive = live
+				}
+			}
+		}
+	}
+
 	var result model.Holding
 	err = s.tx.WithinTransaction(ctx, func(ctx context.Context) error {
 		classes, err := s.classes(ctx, command.UserId)
@@ -252,7 +371,10 @@ func (s *HoldingService) UpdateHolding(
 			return err
 		}
 		current = withClassReturns(classes, []model.Holding{current})[0]
-		updated := current
+		updated, err := applyMarketPatch(current, pricingMode, command.Quantity.Set, newQty, command.Instrument.Set, newInst)
+		if err != nil {
+			return err
+		}
 		if name != nil {
 			updated.Name = *name
 		}
@@ -271,8 +393,20 @@ func (s *HoldingService) UpdateHolding(
 			}
 		}
 		updated.ClassReturnPct = classes.ReturnPct(updated.AssetClass)
+
+		marketChanged := updated.EffectivePricingMode() != current.EffectivePricingMode() ||
+			!model.SameQuantity(updated.Quantity, current.Quantity) ||
+			!model.SameInstrument(updated.Instrument, current.Instrument)
+
+		if marketChanged && updated.IsMarketPriced() && value == nil && preValued != nil && preValuedLive &&
+			model.SameQuantity(preValued.Quantity, updated.Quantity) &&
+			model.SameInstrument(preValued.Instrument, updated.Instrument) {
+			updated.Value = preValued.Value
+			updated.LiveQuote = preValued.LiveQuote
+		}
+
 		valueChanged := updated.Value.Cmp(current.Value) != 0
-		if !valueChanged && updated.Name == current.Name && updated.AssetClass == current.AssetClass &&
+		if !valueChanged && !marketChanged && updated.Name == current.Name && updated.AssetClass == current.AssetClass &&
 			updated.Platform == current.Platform && model.SameReturn(updated.ExpectedReturnPct, current.ExpectedReturnPct) {
 			result = current
 			return nil
@@ -298,7 +432,46 @@ func (s *HoldingService) UpdateHolding(
 	if err != nil {
 		return model.Holding{}, err
 	}
+	if s.valuator != nil && result.IsMarketPriced() && result.LiveQuote == nil {
+		if valued, _, valErr := s.valuator.ValuateHolding(ctx, command.UserId, result); valErr == nil {
+			result = valued
+		}
+	}
 	return result, nil
+}
+
+func applyMarketPatch(
+	h model.Holding,
+	mode *model.PricingMode,
+	qtySet bool,
+	newQty *decimal.Decimal,
+	instSet bool,
+	newInst *model.Instrument,
+) (model.Holding, error) {
+	targetMode := h.EffectivePricingMode()
+	if mode != nil {
+		targetMode = *mode
+	}
+	h.PricingMode = targetMode
+	if targetMode == model.PricingModeManual {
+		h.Quantity = nil
+		h.Instrument = nil
+		h.LiveQuote = nil
+		return h, nil
+	}
+	if qtySet {
+		h.Quantity = newQty
+	}
+	if instSet {
+		h.Instrument = newInst
+	}
+	if h.Quantity == nil {
+		return h, model.ErrQuantityRequired
+	}
+	if h.Instrument == nil {
+		return h, model.ErrInstrumentRequired
+	}
+	return h, nil
 }
 
 func holdingNotFound(id model.HoldingId) error {
@@ -393,6 +566,11 @@ func (s *HoldingService) SetExpectedReturns(
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.valuator != nil {
+		if valued, valErr := s.valuator.ValuateHoldings(ctx, userId, result); valErr == nil {
+			result = valued
+		}
 	}
 	return result, nil
 }

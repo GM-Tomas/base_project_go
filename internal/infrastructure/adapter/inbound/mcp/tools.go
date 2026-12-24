@@ -1426,6 +1426,7 @@ func registerTools(server *sdkmcp.Server, deps Dependencies) {
 			DefaultView:   doc.DefaultView,
 			HistoryPeriod: doc.HistoryPeriod,
 			Language:      doc.Language,
+			ArsFxRate:     doc.ArsFxRate,
 		})
 		if err != nil {
 			return nil, dto.PreferencesDocument{}, toolError(ctx, err)

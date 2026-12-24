@@ -144,6 +144,9 @@ type Preferences struct {
 	DefaultView   StartView
 	HistoryPeriod HistoryPeriod
 	Language      Language
+	// ArsFxRate picks which Argentine dollar rate converts ARS-denominated holdings to USD (AUTO = CCL for
+	// CEDEARs, MEP for everything else).
+	ArsFxRate ArsFxRatePreference
 }
 
 // DefaultPreferences is what a user who never changed anything gets.
@@ -162,6 +165,7 @@ func DefaultPreferences() Preferences {
 		DefaultView:   "dashboard",
 		HistoryPeriod: "1Y",
 		Language:      "auto",
+		ArsFxRate:     ArsFxRateAuto,
 	}
 }
 

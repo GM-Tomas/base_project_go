@@ -39,6 +39,7 @@ type Dependencies struct {
 	Snapshots    inbound.SnapshotUseCase
 	Projections  inbound.ProjectionUseCase
 	Preferences  inbound.PreferencesUseCase
+	Market       inbound.MarketUseCase
 }
 
 // NewServer builds the application's MCP server with all domain tools, resources, and prompts registered
@@ -53,6 +54,9 @@ func NewServer(deps Dependencies) *sdkmcp.Server {
 	})
 
 	registerTools(server, deps)
+	if deps.Market != nil {
+		registerMarketTools(server, deps)
+	}
 	registerResourcesAndPrompts(server, deps)
 
 	return server
@@ -103,6 +107,9 @@ func toolError(ctx context.Context, err error) error {
 		return errors.New(e.Message)
 	case appErrors.TransactionsUnavailableError:
 		log.Printf("mcp: transactions unavailable [traceId=%s]: %v", middleware.GetTraceID(ctx), e)
+		return errors.New(e.Message)
+	case appErrors.MarketDataUnavailableError:
+		log.Printf("mcp: market data unavailable [traceId=%s]: %v", middleware.GetTraceID(ctx), e)
 		return errors.New(e.Message)
 	case appErrors.ValidationErrors:
 		parts := make([]string, len(e.Errors))
@@ -160,6 +167,17 @@ func isDomainValidationError(err error) bool {
 		model.ErrUnknownStartView,
 		model.ErrUnknownHistoryPeriod,
 		model.ErrUnknownLanguage,
+		model.ErrUnknownPricingMode,
+		model.ErrUnknownAssetKind,
+		model.ErrUnknownFXRateType,
+		model.ErrUnknownArsFxRatePref,
+		model.ErrInvalidSymbol,
+		model.ErrInvalidQuoteCurrency,
+		model.ErrInvalidPricingUnit,
+		model.ErrInvalidQuantity,
+		model.ErrInstrumentRequired,
+		model.ErrQuantityRequired,
+		model.ErrInvalidInstrumentKey,
 	} {
 		if errors.Is(err, target) {
 			return true

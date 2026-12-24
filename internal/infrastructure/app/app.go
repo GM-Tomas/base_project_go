@@ -8,9 +8,11 @@ import (
 
 	appService "github.com/GM-Tomas/base_project_go/internal/application/service"
 	"github.com/GM-Tomas/base_project_go/internal/domain/model"
+	"github.com/GM-Tomas/base_project_go/internal/domain/port/outbound"
 	appHttp "github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/http"
 	"github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/http/middleware"
 	mcpAdapter "github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/mcp"
+	"github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/outbound/marketdata"
 	mongopersistence "github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/outbound/persistence/mongo"
 	"github.com/GM-Tomas/base_project_go/internal/infrastructure/config"
 )
@@ -21,6 +23,12 @@ type App struct {
 }
 
 func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
+	return BuildAppWithMarketProvider(ctx, cfg, nil)
+}
+
+// BuildAppWithMarketProvider builds the full application, using provider when non-nil (for tests) or the
+// default CompositeProvider (Binance, CoinGecko, DolarAPI, CriptoYa, Data912, BYMAData, Alpaca, Yahoo).
+func BuildAppWithMarketProvider(ctx context.Context, cfg config.Config, provider outbound.MarketDataProvider) (*App, error) {
 	// What every deployment's router has, previews included.
 	routes := appHttp.RouterParams{
 		AllowedOrigins: cfg.AllowedOrigins,
@@ -59,10 +67,23 @@ func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
 	classSettingsRepo := mongopersistence.NewMongoAssetClassSettingsRepository(mongoDB)
 	platformSettingsRepo := mongopersistence.NewMongoPlatformSettingsRepository(mongoDB)
 	preferencesRepo := mongopersistence.NewMongoPreferencesRepository(mongoDB)
+	priceCacheRepo := mongopersistence.NewMongoPriceCacheRepository(mongoDB)
 	classDefaults := appService.NewClassDefaults(cfg.DefaultAssetClasses, cfg.LiquidAssetClasses)
 
+	if provider == nil {
+		provider = marketdata.NewCompositeProvider(marketdata.CompositeConfig{
+			AlpacaAPIKey:    cfg.AlpacaAPIKey,
+			AlpacaAPISecret: cfg.AlpacaAPISecret,
+			CoinGeckoAPIKey: cfg.CoinGeckoAPIKey,
+		})
+	}
+	marketService := appService.NewMarketDataService(provider, priceCacheRepo, holdingRepo, preferencesRepo, appService.RealClock)
+	platformRepo.WithValuator(marketService)
+	wealthAggAdapter.WithValuator(marketService)
+
 	// Application Services
-	holdingService := appService.NewHoldingService(transactions, holdingRepo, platformRepo, classSettingsRepo, movementRepo, quotaRepo, appService.RealClock)
+	holdingService := appService.NewHoldingService(transactions, holdingRepo, platformRepo, classSettingsRepo, movementRepo, quotaRepo, appService.RealClock).
+		WithValuator(marketService)
 	debtService := appService.NewDebtService(transactions, debtRepo, movementRepo, quotaRepo, appService.RealClock)
 	movementService := appService.NewMovementService(transactions, holdingRepo, platformRepo, debtRepo, movementRepo, quotaRepo, appService.RealClock)
 	platformService := appService.NewPlatformService(transactions, platformRepo, holdingRepo, platformSettingsRepo, quotaRepo, appService.RealClock)
@@ -87,6 +108,7 @@ func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
 	routes.PlatformHandler = appHttp.NewPlatformHandler(platformService)
 	routes.AssetClassHandler = appHttp.NewAssetClassHandler(assetClassService)
 	routes.WealthHandler = appHttp.NewWealthHandler(wealthService, snapshotService, projectionService)
+	routes.MarketHandler = appHttp.NewMarketHandler(marketService)
 	routes.SwaggerHandler = appHttp.NewSwaggerHandler()
 	routes.MCPHandler = mcpAdapter.NewHTTPHandler(mcpAdapter.NewServer(mcpAdapter.Dependencies{
 		Wealth:       wealthService,
@@ -98,6 +120,7 @@ func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
 		Snapshots:    snapshotService,
 		Projections:  projectionService,
 		Preferences:  preferencesService,
+		Market:       marketService,
 	}))
 
 	// Supabase JWT validation. The JWKS is fetched lazily, so this works offline too.

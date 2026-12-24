@@ -22,10 +22,17 @@ import (
 type MongoPlatformRepository struct {
 	holdingsColl  *mongo.Collection
 	platformsColl *mongo.Collection // read-only, see legacyPlatformTypes
+	valuator      outbound.HoldingValuator
 }
 
 func NewMongoPlatformRepository(db *MongoDB) *MongoPlatformRepository {
 	return &MongoPlatformRepository{holdingsColl: db.Holdings, platformsColl: db.Platforms}
+}
+
+// WithValuator attaches a live market valuator so platform totals reflect near-real-time values for MARKET holdings.
+func (r *MongoPlatformRepository) WithValuator(v outbound.HoldingValuator) *MongoPlatformRepository {
+	r.valuator = v
+	return r
 }
 
 var _ outbound.PlatformRepository = (*MongoPlatformRepository)(nil)
@@ -33,11 +40,12 @@ var _ outbound.PlatformRepository = (*MongoPlatformRepository)(nil)
 // FindAll lists the user's platforms alphabetically, each created when its first holding was, with what
 // its holdings are worth (those with a readable amount, as every total).
 func (r *MongoPlatformRepository) FindAll(ctx context.Context, userId model.UserId) ([]model.Platform, error) {
-	docs, types, err := holdingsWithTypes(ctx, r.holdingsColl, r.platformsColl, userId, "platform_name", "created_at", "value_usd")
+	docs, types, err := holdingsWithTypes(ctx, r.holdingsColl, r.platformsColl, userId,
+		"platform_name", "created_at", "value_usd", "pricing_mode", "quantity", "instrument", "updated_at")
 	if err != nil {
 		return nil, err
 	}
-	groups := groupPlatforms(docs, amountsOf(docs))
+	groups := groupPlatforms(docs, resolveAmounts(ctx, userId, docs, r.valuator))
 	platforms := make([]model.Platform, 0, len(groups))
 	for _, g := range slices.SortedFunc(maps.Values(groups), byName) {
 		platforms = append(platforms, model.Platform{

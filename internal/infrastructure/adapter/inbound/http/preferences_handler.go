@@ -39,6 +39,7 @@ func toPreferencesDocument(p model.Preferences) dto.PreferencesDocument {
 		DefaultView:   string(p.DefaultView),
 		HistoryPeriod: string(p.HistoryPeriod),
 		Language:      string(p.Language),
+		ArsFxRate:     string(p.ArsFxRate),
 	}
 }
 
@@ -106,6 +107,8 @@ func (h *PreferencesHandler) ReplacePreferences(w http.ResponseWriter, r *http.R
 	check("historyPeriod", periodErr == nil, model.ErrUnknownHistoryPeriod)
 	_, languageErr := model.ParseLanguage(req.Language)
 	check("language", languageErr == nil, model.ErrUnknownLanguage)
+	_, fxPrefErr := model.ParseArsFxRatePreference(req.ArsFxRate)
+	check("arsFxRate", fxPrefErr == nil, model.ErrUnknownArsFxRatePref)
 	if len(valErrors) > 0 {
 		middleware.HandleError(w, r, errors.NewValidationErrors(valErrors))
 		return
@@ -125,6 +128,7 @@ func (h *PreferencesHandler) ReplacePreferences(w http.ResponseWriter, r *http.R
 		DefaultView:   req.DefaultView,
 		HistoryPeriod: req.HistoryPeriod,
 		Language:      req.Language,
+		ArsFxRate:     req.ArsFxRate,
 	})
 	if err != nil {
 		middleware.HandleError(w, r, err)

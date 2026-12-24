@@ -29,6 +29,8 @@ type MongoDB struct {
 	// MongoAssetClassSettingsRepository and MongoPlatformSettingsRepository).
 	AssetClassSettings *mongo.Collection
 	PlatformSettings   *mongo.Collection
+	// MarketPriceCache is the shared L2 cache for live market quotes and Argentine FX rates.
+	MarketPriceCache *mongo.Collection
 }
 
 func NewMongoDB(ctx context.Context, uri string, dbName string) (*MongoDB, error) {
@@ -66,6 +68,7 @@ func NewMongoDB(ctx context.Context, uri string, dbName string) (*MongoDB, error
 
 		AssetClassSettings: database.Collection("asset_class_settings"),
 		PlatformSettings:   database.Collection("platform_settings"),
+		MarketPriceCache:   database.Collection("market_price_cache"),
 	}
 	if !db.supportsTransactions(pingCtx) {
 		log.Println("WARNING: MongoDB isn't a replica set, so it has no transactions: recording a change of value " +
@@ -158,5 +161,15 @@ func (db *MongoDB) ensureIndexes(ctx context.Context) {
 	})
 	if err != nil {
 		log.Printf("Warning creating debts index: %v", err)
+	}
+
+	// Market price cache: keep stale fallback entries up to 30 days so abandoned tickers clean themselves up.
+	const thirtyDaysSeconds int32 = 30 * 24 * 60 * 60
+	_, err = db.MarketPriceCache.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "updated_at", Value: 1}},
+		Options: options.Index().SetExpireAfterSeconds(thirtyDaysSeconds),
+	})
+	if err != nil {
+		log.Printf("Warning creating market_price_cache index: %v", err)
 	}
 }

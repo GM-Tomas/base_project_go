@@ -12,6 +12,8 @@ type PreferencesDocument struct {
 	HistoryPeriod string `json:"historyPeriod"`
 	// The app's language: auto (the browser's), en or es.
 	Language string `json:"language"`
+	// ARS->USD rate for Argentine assets: AUTO (CCL for CEDEARs, MEP for the rest), MEP, CCL, BLUE, OFICIAL or CRIPTO.
+	ArsFxRate string `json:"arsFxRate"`
 }
 
 // EstimatePreferencesDocument is Estimate as the user left it.

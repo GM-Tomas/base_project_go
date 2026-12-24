@@ -24,6 +24,7 @@ type RouterParams struct {
 	PlatformHandler    *PlatformHandler
 	AssetClassHandler  *AssetClassHandler
 	WealthHandler      *WealthHandler
+	MarketHandler      *MarketHandler
 	SwaggerHandler     *SwaggerHandler
 	MCPHandler         http.Handler
 	DocsPassword       string // non-empty = docs behind basic auth (user "docs")
@@ -170,6 +171,15 @@ func NewRouter(params RouterParams) http.Handler {
 				r.Post("/snapshots", params.WealthHandler.CreateSnapshot)
 				r.Delete("/snapshots/{id}", params.WealthHandler.DeleteSnapshot)
 			})
+
+			// Live Market Data & FX
+			if params.MarketHandler != nil {
+				r.Route("/market", func(r chi.Router) {
+					r.Get("/fx", params.MarketHandler.GetFXRates)
+					r.Get("/quotes", params.MarketHandler.GetQuotes)
+					r.Get("/portfolio-quotes", params.MarketHandler.GetPortfolioQuotes)
+				})
+			}
 		})
 	})
 

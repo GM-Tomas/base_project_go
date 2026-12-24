@@ -82,6 +82,25 @@ func (h *HoldingHandler) CreateHolding(w http.ResponseWriter, r *http.Request) {
 	if req.ExpectedReturnPct != nil && !validReturn(*req.ExpectedReturnPct) {
 		valErrors = append(valErrors, errors.ValidationError{Field: "expectedReturnPct", Message: model.ErrExpectedReturnOutOfRange.Error()})
 	}
+	mode, modeErr := model.ParsePricingMode(req.PricingMode)
+	if modeErr != nil {
+		valErrors = append(valErrors, errors.ValidationError{Field: "pricingMode", Message: modeErr.Error()})
+	}
+	var instInput *inbound.InstrumentInput
+	if mode == model.PricingModeMarket {
+		if req.Quantity == nil {
+			valErrors = append(valErrors, errors.ValidationError{Field: "quantity", Message: model.ErrQuantityRequired.Error()})
+		} else if _, err := model.NewQuantityFromFloat(*req.Quantity); err != nil {
+			valErrors = append(valErrors, errors.ValidationError{Field: "quantity", Message: err.Error()})
+		}
+		if req.Instrument == nil {
+			valErrors = append(valErrors, errors.ValidationError{Field: "instrument", Message: model.ErrInstrumentRequired.Error()})
+		} else {
+			in, iErrs := validateInstrumentDTO(*req.Instrument)
+			valErrors = append(valErrors, iErrs...)
+			instInput = &in
+		}
+	}
 
 	if len(valErrors) > 0 {
 		middleware.HandleError(w, r, errors.NewValidationErrors(valErrors))
@@ -94,6 +113,9 @@ func (h *HoldingHandler) CreateHolding(w http.ResponseWriter, r *http.Request) {
 		AssetClass:        req.AssetClass,
 		Platform:          req.Platform,
 		ValueUsd:          req.ValueUsd,
+		PricingMode:       req.PricingMode,
+		Quantity:          req.Quantity,
+		Instrument:        instInput,
 		ExpectedReturnPct: req.ExpectedReturnPct,
 	}
 
@@ -167,6 +189,35 @@ func (h *HoldingHandler) UpdateHolding(w http.ResponseWriter, r *http.Request) {
 			valErrors = append(valErrors, errors.ValidationError{Field: "valueUsd", Message: "Value is too large"})
 		default:
 			cmd.ValueUsd = &sent.Value
+		}
+	}
+	if sent := req.PricingMode; sent.Set {
+		if sent.Null {
+			valErrors = append(valErrors, errors.ValidationError{Field: "pricingMode", Message: model.ErrUnknownPricingMode.Error()})
+		} else if _, err := model.ParsePricingMode(sent.Value); err != nil {
+			valErrors = append(valErrors, errors.ValidationError{Field: "pricingMode", Message: err.Error()})
+		} else {
+			v := sent.Value
+			cmd.PricingMode = &v
+		}
+	}
+	if sent := req.Quantity; sent.Set {
+		if sent.Null {
+			cmd.Quantity = inbound.Change[float64]{Set: true}
+		} else if _, err := model.NewQuantityFromFloat(sent.Value); err != nil {
+			valErrors = append(valErrors, errors.ValidationError{Field: "quantity", Message: err.Error()})
+		} else {
+			v := sent.Value
+			cmd.Quantity = inbound.Change[float64]{Set: true, Value: &v}
+		}
+	}
+	if sent := req.Instrument; sent.Set {
+		if sent.Null {
+			cmd.Instrument = inbound.Change[inbound.InstrumentInput]{Set: true}
+		} else {
+			in, iErrs := validateInstrumentDTO(sent.Value)
+			valErrors = append(valErrors, iErrs...)
+			cmd.Instrument = inbound.Change[inbound.InstrumentInput]{Set: true, Value: &in}
 		}
 	}
 	if sent := req.ExpectedReturnPct; sent.Set {
@@ -321,16 +372,77 @@ func optionalFloat(d *decimal.Decimal) *float64 {
 	return &f
 }
 
+func validateInstrumentDTO(in dto.InstrumentDTO) (inbound.InstrumentInput, []errors.ValidationError) {
+	var valErrors []errors.ValidationError
+	if _, err := model.ParseAssetKind(in.Kind); err != nil {
+		valErrors = append(valErrors, errors.ValidationError{Field: "instrument.kind", Message: err.Error()})
+	}
+	if _, err := model.NormalizeSymbol(in.Symbol); err != nil {
+		valErrors = append(valErrors, errors.ValidationError{Field: "instrument.symbol", Message: err.Error()})
+	}
+	if _, err := model.ParseQuoteCurrency(in.QuoteCurrency); err != nil {
+		valErrors = append(valErrors, errors.ValidationError{Field: "instrument.quoteCurrency", Message: err.Error()})
+	}
+	if in.PricingUnit != 0 && in.PricingUnit != 1 && in.PricingUnit != 100 {
+		valErrors = append(valErrors, errors.ValidationError{Field: "instrument.pricingUnit", Message: model.ErrInvalidPricingUnit.Error()})
+	}
+	if in.FxRate != nil && strings.TrimSpace(*in.FxRate) != "" {
+		if _, err := model.ParseFXRateType(*in.FxRate); err != nil {
+			valErrors = append(valErrors, errors.ValidationError{Field: "instrument.fxRate", Message: err.Error()})
+		}
+	}
+	return inbound.InstrumentInput{
+		Kind:          in.Kind,
+		Symbol:        in.Symbol,
+		QuoteCurrency: in.QuoteCurrency,
+		PricingUnit:   in.PricingUnit,
+		FxRate:        in.FxRate,
+	}, valErrors
+}
+
 func toHoldingResponse(h model.Holding) dto.HoldingResponse {
-	return dto.HoldingResponse{
+	res := dto.HoldingResponse{
 		Id:                 h.Id.String(),
 		Name:               h.Name,
 		AssetClass:         h.AssetClass.Value(),
 		Platform:           h.Platform.Value(),
 		ValueUsd:           h.Value.Float64(),
+		PricingMode:        string(h.EffectivePricingMode()),
+		Quantity:           optionalFloat(h.Quantity),
 		ExpectedReturnPct:  optionalFloat(h.ExpectedReturnPct),
 		EffectiveReturnPct: optionalFloat(h.EffectiveReturnPct()),
 		CreatedAt:          h.CreatedAt,
 		UpdatedAt:          h.UpdatedAt,
 	}
+	if h.Instrument != nil {
+		instDTO := &dto.InstrumentDTO{
+			Kind:          string(h.Instrument.Kind),
+			Symbol:        h.Instrument.Symbol,
+			QuoteCurrency: h.Instrument.QuoteCurrency,
+			PricingUnit:   h.Instrument.PricingUnit,
+		}
+		if h.Instrument.FxRate != nil {
+			s := string(*h.Instrument.FxRate)
+			instDTO.FxRate = &s
+		}
+		res.Instrument = instDTO
+	}
+	if h.LiveQuote != nil {
+		lq := &dto.HoldingQuoteDTO{
+			UnitPrice:     h.LiveQuote.UnitPrice.InexactFloat64(),
+			QuoteCurrency: h.LiveQuote.QuoteCurrency,
+			UnitPriceUsd:  h.LiveQuote.UnitPriceUsd.InexactFloat64(),
+			FxRateValue:   optionalFloat(h.LiveQuote.FxRateValue),
+			ChangePct:     optionalFloat(h.LiveQuote.ChangePct),
+			Source:        h.LiveQuote.Source,
+			QuotedAt:      h.LiveQuote.QuotedAt,
+			Stale:         h.LiveQuote.Stale,
+		}
+		if h.LiveQuote.FxRateUsed != nil {
+			s := string(*h.LiveQuote.FxRateUsed)
+			lq.FxRateUsed = &s
+		}
+		res.LiveQuote = lq
+	}
+	return res
 }

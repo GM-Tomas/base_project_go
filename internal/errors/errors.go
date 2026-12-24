@@ -106,6 +106,19 @@ func NewTransactionsUnavailableError(msg string) error {
 	return TransactionsUnavailableError{Message: msg}
 }
 
+// MarketDataUnavailableError: upstream market data providers failed and no cached fallback exists.
+type MarketDataUnavailableError struct {
+	Message string
+}
+
+func (e MarketDataUnavailableError) Error() string {
+	return e.Message
+}
+
+func NewMarketDataUnavailableError(msg string) error {
+	return MarketDataUnavailableError{Message: msg}
+}
+
 type ValidationError struct {
 	Field   string
 	Message string

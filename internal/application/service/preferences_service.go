@@ -60,8 +60,21 @@ func (s *PreferencesService) ReplacePreferences(
 	if err != nil {
 		return model.Preferences{}, err
 	}
+	arsFxRate := model.ArsFxRateAuto
+	if cmd.ArsFxRate != "" {
+		if arsFxRate, err = model.ParseArsFxRatePreference(cmd.ArsFxRate); err != nil {
+			return model.Preferences{}, err
+		}
+	}
 
-	preferences := model.Preferences{Estimate: estimate, AutoSnapshot: autoSnapshot, DefaultView: view, HistoryPeriod: period, Language: language}
+	preferences := model.Preferences{
+		Estimate:      estimate,
+		AutoSnapshot:  autoSnapshot,
+		DefaultView:   view,
+		HistoryPeriod: period,
+		Language:      language,
+		ArsFxRate:     arsFxRate,
+	}
 	if err := s.repo.Save(ctx, userId, preferences); err != nil {
 		return model.Preferences{}, err
 	}

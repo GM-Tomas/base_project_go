@@ -51,8 +51,28 @@ type Holding struct {
 	// ClassReturnPct is its class's default return, as the user set it: not stored with the holding, but
 	// filled in when it's read for an answer (see EffectiveReturnPct).
 	ClassReturnPct *decimal.Decimal
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// PricingMode is MANUAL (fixed Value) or MARKET (Value computed live from Quantity and Instrument).
+	// Empty is treated as MANUAL so older documents keep working as before.
+	PricingMode PricingMode
+	Quantity    *decimal.Decimal
+	Instrument  *Instrument
+	// LiveQuote is transient valuation metadata populated on read for MARKET holdings; never stored.
+	LiveQuote *HoldingQuote
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// EffectivePricingMode returns MARKET when explicitly market-priced, otherwise MANUAL.
+func (h Holding) EffectivePricingMode() PricingMode {
+	if h.PricingMode == PricingModeMarket {
+		return PricingModeMarket
+	}
+	return PricingModeManual
+}
+
+// IsMarketPriced reports whether this holding's value is computed live from market data.
+func (h Holding) IsMarketPriced() bool {
+	return h.PricingMode == PricingModeMarket && h.Quantity != nil && h.Instrument != nil
 }
 
 // EffectiveReturnPct is the yearly return the holding counts with: its own, or else its class's.

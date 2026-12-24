@@ -15,6 +15,14 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
+type instrumentDoc struct {
+	Kind          string `bson:"kind"`
+	Symbol        string `bson:"symbol"`
+	QuoteCurrency string `bson:"quote_currency,omitempty"`
+	PricingUnit   int    `bson:"pricing_unit,omitempty"`
+	FxRate        string `bson:"fx_rate,omitempty"`
+}
+
 type holdingDoc struct {
 	ID           string `bson:"_id"`
 	UserID       string `bson:"user_id"`
@@ -23,9 +31,12 @@ type holdingDoc struct {
 	PlatformName string `bson:"platform_name"`
 	ValueUSD     string `bson:"value_usd"`
 	// ExpectedReturnPCT is the yearly return as decimal text ("7.5"); absent when the holding has none.
-	ExpectedReturnPCT string    `bson:"expected_return_pct,omitempty"`
-	CreatedAt         time.Time `bson:"created_at"`
-	UpdatedAt         time.Time `bson:"updated_at"`
+	ExpectedReturnPCT string         `bson:"expected_return_pct,omitempty"`
+	PricingMode       string         `bson:"pricing_mode,omitempty"`
+	Quantity          string         `bson:"quantity,omitempty"`
+	Instrument        *instrumentDoc `bson:"instrument,omitempty"`
+	CreatedAt         time.Time      `bson:"created_at"`
+	UpdatedAt         time.Time      `bson:"updated_at"`
 }
 
 type MongoHoldingRepository struct {
@@ -87,7 +98,7 @@ func (r *MongoHoldingRepository) Count(ctx context.Context, userId model.UserId)
 }
 
 func toHoldingDoc(holding model.Holding) holdingDoc {
-	return holdingDoc{
+	doc := holdingDoc{
 		ID:                holding.Id.UUID().String(),
 		UserID:            holding.UserId.UUID().String(),
 		Name:              holding.Name,
@@ -98,6 +109,21 @@ func toHoldingDoc(holding model.Holding) holdingDoc {
 		CreatedAt:         holding.CreatedAt,
 		UpdatedAt:         holding.UpdatedAt,
 	}
+	if holding.IsMarketPriced() {
+		doc.PricingMode = string(model.PricingModeMarket)
+		doc.Quantity = holding.Quantity.String()
+		inst := &instrumentDoc{
+			Kind:          string(holding.Instrument.Kind),
+			Symbol:        holding.Instrument.Symbol,
+			QuoteCurrency: holding.Instrument.QuoteCurrency,
+			PricingUnit:   holding.Instrument.PricingUnit,
+		}
+		if holding.Instrument.FxRate != nil {
+			inst.FxRate = string(*holding.Instrument.FxRate)
+		}
+		doc.Instrument = inst
+	}
+	return doc
 }
 
 func returnText(pct *decimal.Decimal) string {
@@ -268,7 +294,7 @@ func mapDocToHolding(doc holdingDoc) (model.Holding, error) {
 		name = doc.Name
 	}
 
-	return model.Holding{
+	h := model.Holding{
 		Id:                model.HoldingIdFromUUID(id),
 		UserId:            model.NewUserId(userId),
 		Name:              name,
@@ -278,7 +304,44 @@ func mapDocToHolding(doc holdingDoc) (model.Holding, error) {
 		ExpectedReturnPct: readReturn(doc.ExpectedReturnPCT),
 		CreatedAt:         doc.CreatedAt,
 		UpdatedAt:         doc.UpdatedAt,
-	}, nil
+	}
+	if mode, qty, inst, ok := readMarketConfig(doc); ok {
+		h.PricingMode = mode
+		h.Quantity = qty
+		h.Instrument = inst
+	}
+	return h, nil
+}
+
+func readMarketConfig(doc holdingDoc) (model.PricingMode, *decimal.Decimal, *model.Instrument, bool) {
+	if doc.PricingMode != string(model.PricingModeMarket) || doc.Instrument == nil || doc.Quantity == "" {
+		return model.PricingModeManual, nil, nil, false
+	}
+	rawQty, err := decimal.NewFromString(doc.Quantity)
+	if err != nil {
+		return model.PricingModeManual, nil, nil, false
+	}
+	qty, err := model.NewQuantity(rawQty)
+	if err != nil {
+		return model.PricingModeManual, nil, nil, false
+	}
+	var fxPtr *model.FXRateType
+	if doc.Instrument.FxRate != "" {
+		if r, err := model.ParseFXRateType(doc.Instrument.FxRate); err == nil {
+			fxPtr = &r
+		}
+	}
+	inst, err := model.NewInstrument(
+		model.AssetKind(doc.Instrument.Kind),
+		doc.Instrument.Symbol,
+		doc.Instrument.QuoteCurrency,
+		doc.Instrument.PricingUnit,
+		fxPtr,
+	)
+	if err != nil {
+		return model.PricingModeManual, nil, nil, false
+	}
+	return model.PricingModeMarket, &qty, &inst, true
 }
 
 // SetExpectedReturns writes the returns, and UpdatedAt, of the user's holdings among these in one round

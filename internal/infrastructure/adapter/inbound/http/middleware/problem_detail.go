@@ -75,6 +75,9 @@ func HandleError(w http.ResponseWriter, r *http.Request, err error) {
 	case appErrors.TransactionsUnavailableError:
 		log.Printf("transactions unavailable [traceId=%s] %s %s: %v", GetTraceID(r.Context()), r.Method, r.URL.Path, e)
 		WriteProblem(w, r, http.StatusServiceUnavailable, "transactions-unavailable", "Service Unavailable", e.Message, nil)
+	case appErrors.MarketDataUnavailableError:
+		log.Printf("market data unavailable [traceId=%s] %s %s: %v", GetTraceID(r.Context()), r.Method, r.URL.Path, e)
+		WriteProblem(w, r, http.StatusServiceUnavailable, "market-data-unavailable", "Service Unavailable", e.Message, nil)
 	case appErrors.ValidationErrors:
 		fieldErrs := make([]FieldError, len(e.Errors))
 		messages := make([]string, len(e.Errors))
@@ -128,6 +131,17 @@ func isDomainValidationError(err error) bool {
 		model.ErrCapturedAtOutOfRange,
 		model.ErrSnapshotPartsMismatch,
 		model.ErrSnapshotPartsIncomplete,
+		model.ErrUnknownPricingMode,
+		model.ErrUnknownAssetKind,
+		model.ErrUnknownFXRateType,
+		model.ErrUnknownArsFxRatePref,
+		model.ErrInvalidSymbol,
+		model.ErrInvalidQuoteCurrency,
+		model.ErrInvalidPricingUnit,
+		model.ErrInvalidQuantity,
+		model.ErrInstrumentRequired,
+		model.ErrQuantityRequired,
+		model.ErrInvalidInstrumentKey,
 	} {
 		if errors.Is(err, target) {
 			return true

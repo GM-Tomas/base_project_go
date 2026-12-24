@@ -46,6 +46,10 @@
     {
       "name": "Preferences",
       "description": "Lo que cada usuario dejó configurado (cómo dejó Estimate), para verlo igual en cualquier dispositivo."
+    },
+    {
+      "name": "Market",
+      "description": "Cotizaciones near real-time y tipos de cambio argentinos (Dólar Blue, MEP, CCL, Oficial, Cripto) con caché L1/L2."
     }
   ],
   "paths": {
@@ -1726,6 +1730,158 @@
           }
         }
       }
+    },
+    "/api/v1/market/fx": {
+      "get": {
+        "tags": [
+          "Market"
+        ],
+        "summary": "Cotizaciones actuales del dólar en Argentina",
+        "description": "Devuelve Dólar Blue, MEP, CCL, Oficial, Cripto, Mayorista y Tarjeta desde caché L1/L2 (TTL 120s) con DolarAPI y fallback CriptoYa.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Si es `true`, fuerza actualización (con cooldown mínimo de 5s)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cotizaciones de dólar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FXRatesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "503": {
+            "description": "Proveedores externos no disponibles sin caché"
+          }
+        }
+      }
+    },
+    "/api/v1/market/quotes": {
+      "get": {
+        "tags": [
+          "Market"
+        ],
+        "summary": "Cotizaciones near real-time por ticker",
+        "description": "Consulta hasta 100 instrumentos en formato `KIND:SYMBOL` (ej. `CRYPTO:BTC,CEDEAR:AAPL,ARG_ON:AEC3D,STOCK:NVDA,FX:USD_BLUE`).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbols",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "CRYPTO:BTC,CEDEAR:AAPL,ARG_ON:AEC3D,STOCK:NVDA"
+          },
+          {
+            "name": "fx",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "MEP",
+                "CCL",
+                "BLUE",
+                "OFICIAL",
+                "CRIPTO"
+              ]
+            },
+            "description": "Opcional: tipo de cambio ARS->USD a aplicar."
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cotizaciones resueltas y faltantes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketQuotesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetros inválidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          }
+        }
+      }
+    },
+    "/api/v1/market/portfolio-quotes": {
+      "get": {
+        "tags": [
+          "Market"
+        ],
+        "summary": "Cotizaciones near real-time de los activos que holdea el usuario",
+        "description": "Devuelve únicamente las cotizaciones de los instrumentos `MARKET` presentes en los holdings del usuario más los tipos de cambio argentinos.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cotizaciones del portafolio",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioQuotesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2271,8 +2427,7 @@
         "required": [
           "name",
           "assetClass",
-          "platform",
-          "valueUsd"
+          "platform"
         ],
         "properties": {
           "name": {
@@ -2312,6 +2467,24 @@
             "maximum": 100,
             "description": "Cuánto rinde por año, aproximadamente, en % (−100 a 100, se guardan 2 decimales). `null` = no se sabe (cuenta como 0 % en el retorno del portfolio).",
             "example": 7.5
+          },
+          "pricingMode": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "MARKET"
+            ],
+            "default": "MANUAL",
+            "description": "MANUAL usa `valueUsd` fijo; MARKET calcula `valueUsd` en vivo desde `quantity` e `instrument`."
+          },
+          "quantity": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0,
+            "description": "Cantidad de unidades (obligatoria cuando `pricingMode` es `MARKET`, hasta 8 decimales)."
+          },
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
           }
         }
       },
@@ -2326,7 +2499,8 @@
           "expectedReturnPct",
           "effectiveReturnPct",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "pricingMode"
         ],
         "properties": {
           "id": {
@@ -2376,6 +2550,26 @@
             "type": "string",
             "format": "date-time",
             "example": "2026-09-27T18:00:00Z"
+          },
+          "pricingMode": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "MARKET"
+            ]
+          },
+          "quantity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
+          },
+          "liveQuote": {
+            "$ref": "#/components/schemas/HoldingQuote"
           }
         }
       },
@@ -2634,6 +2828,31 @@
             "maximum": 100,
             "description": "Cuánto rinde por año, aproximadamente, en % (−100 a 100, se guardan 2 decimales). `null` = no se sabe (cuenta como 0 % en el retorno del portfolio). En un PATCH, `null` lo borra; cambiarlo no registra movimiento.",
             "example": 8
+          },
+          "pricingMode": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "MARKET"
+            ]
+          },
+          "quantity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "minimum": 0.0
+          },
+          "instrument": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Instrument"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -3429,6 +3648,19 @@
             ],
             "default": "auto",
             "description": "El idioma de la app: `auto` es el del navegador."
+          },
+          "arsFxRate": {
+            "type": "string",
+            "enum": [
+              "AUTO",
+              "MEP",
+              "CCL",
+              "BLUE",
+              "OFICIAL",
+              "CRIPTO"
+            ],
+            "default": "AUTO",
+            "description": "Tipo de cambio ARS->USD por defecto (`AUTO`: CCL para CEDEARs, MEP para bonos, ONs, acciones AR y pesos)."
           }
         }
       },
@@ -3814,6 +4046,358 @@
             "type": "string",
             "maxLength": 200,
             "example": "From my spreadsheet"
+          }
+        }
+      },
+      "Instrument": {
+        "type": "object",
+        "required": [
+          "kind",
+          "symbol"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CRYPTO",
+              "STOCK",
+              "CEDEAR",
+              "ARG_ON",
+              "ARG_BOND",
+              "ARG_NOTE",
+              "ARG_STOCK",
+              "FX"
+            ],
+            "description": "Tipo de mercado del instrumento para enrutar la fuente de precio."
+          },
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "description": "Ticker del activo en mayúsculas (ej. BTC, AAPL, AEC3D, AL30D, CSPX.L, ARS).",
+            "example": "BTC"
+          },
+          "quoteCurrency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "ARS"
+            ],
+            "description": "Opcional: fuerza la moneda de cotización del proveedor (por defecto se infiere automáticamente)."
+          },
+          "pricingUnit": {
+            "type": "integer",
+            "enum": [
+              1,
+              100
+            ],
+            "description": "Unidades nominales que representa el precio cotizado (100 por defecto en ARG_ON, ARG_BOND y ARG_NOTE; 1 en el resto)."
+          },
+          "fxRate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "MEP",
+              "CCL",
+              "BLUE",
+              "OFICIAL",
+              "CRIPTO",
+              null
+            ],
+            "description": "Opcional: sobrescribe el tipo de cambio ARS->USD para este holding puntual."
+          }
+        }
+      },
+      "HoldingQuote": {
+        "type": "object",
+        "required": [
+          "unitPrice",
+          "quoteCurrency",
+          "unitPriceUsd",
+          "source",
+          "quotedAt",
+          "stale"
+        ],
+        "properties": {
+          "unitPrice": {
+            "type": "number",
+            "format": "double"
+          },
+          "quoteCurrency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "ARS"
+            ]
+          },
+          "unitPriceUsd": {
+            "type": "number",
+            "format": "double"
+          },
+          "fxRateUsed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "MEP",
+              "CCL",
+              "BLUE",
+              "OFICIAL",
+              "CRIPTO",
+              null
+            ]
+          },
+          "fxRateValue": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "changePct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "source": {
+            "type": "string",
+            "example": "binance"
+          },
+          "quotedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FXRateQuote": {
+        "type": "object",
+        "required": [
+          "buy",
+          "sell",
+          "mid",
+          "updatedAt",
+          "source"
+        ],
+        "properties": {
+          "buy": {
+            "type": "number",
+            "format": "double"
+          },
+          "sell": {
+            "type": "number",
+            "format": "double"
+          },
+          "mid": {
+            "type": "number",
+            "format": "double"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string",
+            "example": "dolarapi"
+          }
+        }
+      },
+      "FXRatesResponse": {
+        "type": "object",
+        "required": [
+          "updatedAt",
+          "source",
+          "stale"
+        ],
+        "properties": {
+          "blue": {
+            "$ref": "#/components/schemas/FXRateQuote"
+          },
+          "mep": {
+            "$ref": "#/components/schemas/FXRateQuote"
+          },
+          "ccl": {
+            "$ref": "#/components/schemas/FXRateQuote"
+          },
+          "oficial": {
+            "$ref": "#/components/schemas/FXRateQuote"
+          },
+          "cripto": {
+            "$ref": "#/components/schemas/FXRateQuote"
+          },
+          "mayorista": {
+            "$ref": "#/components/schemas/FXRateQuote"
+          },
+          "tarjeta": {
+            "$ref": "#/components/schemas/FXRateQuote"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResolvedQuote": {
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "symbol",
+          "price",
+          "currency",
+          "source",
+          "quotedAt",
+          "stale"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "example": "CRYPTO:BTC"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CRYPTO",
+              "STOCK",
+              "CEDEAR",
+              "ARG_ON",
+              "ARG_BOND",
+              "ARG_NOTE",
+              "ARG_STOCK",
+              "FX"
+            ]
+          },
+          "symbol": {
+            "type": "string",
+            "example": "BTC"
+          },
+          "price": {
+            "type": "number",
+            "format": "double"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "ARS"
+            ]
+          },
+          "priceUsd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "fxRateUsed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "MEP",
+              "CCL",
+              "BLUE",
+              "OFICIAL",
+              "CRIPTO",
+              null
+            ]
+          },
+          "fxRateValue": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "changePct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "source": {
+            "type": "string"
+          },
+          "quotedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MarketQuotesResponse": {
+        "type": "object",
+        "required": [
+          "quotes",
+          "missing",
+          "evaluatedAt"
+        ],
+        "properties": {
+          "quotes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedQuote"
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fxRates": {
+            "$ref": "#/components/schemas/FXRatesResponse"
+          },
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PortfolioQuotesResponse": {
+        "type": "object",
+        "required": [
+          "quotes",
+          "missing",
+          "fxRates",
+          "evaluatedAt"
+        ],
+        "properties": {
+          "quotes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedQuote"
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fxRates": {
+            "$ref": "#/components/schemas/FXRatesResponse"
+          },
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       }

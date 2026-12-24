@@ -115,17 +115,50 @@ func optionalText(s string) *string {
 }
 
 func toHoldingResponse(h model.Holding) dto.HoldingResponse {
-	return dto.HoldingResponse{
+	res := dto.HoldingResponse{
 		Id:                 h.Id.String(),
 		Name:               h.Name,
 		AssetClass:         h.AssetClass.Value(),
 		Platform:           h.Platform.Value(),
 		ValueUsd:           h.Value.Float64(),
+		PricingMode:        string(h.EffectivePricingMode()),
+		Quantity:           optionalFloat(h.Quantity),
 		ExpectedReturnPct:  optionalFloat(h.ExpectedReturnPct),
 		EffectiveReturnPct: optionalFloat(h.EffectiveReturnPct()),
 		CreatedAt:          h.CreatedAt,
 		UpdatedAt:          h.UpdatedAt,
 	}
+	if h.Instrument != nil {
+		inst := &dto.InstrumentDTO{
+			Kind:          string(h.Instrument.Kind),
+			Symbol:        h.Instrument.Symbol,
+			QuoteCurrency: h.Instrument.QuoteCurrency,
+			PricingUnit:   h.Instrument.PricingUnit,
+		}
+		if h.Instrument.FxRate != nil {
+			s := string(*h.Instrument.FxRate)
+			inst.FxRate = &s
+		}
+		res.Instrument = inst
+	}
+	if h.LiveQuote != nil {
+		lq := &dto.HoldingQuoteDTO{
+			UnitPrice:     h.LiveQuote.UnitPrice.InexactFloat64(),
+			QuoteCurrency: h.LiveQuote.QuoteCurrency,
+			UnitPriceUsd:  h.LiveQuote.UnitPriceUsd.InexactFloat64(),
+			FxRateValue:   optionalFloat(h.LiveQuote.FxRateValue),
+			ChangePct:     optionalFloat(h.LiveQuote.ChangePct),
+			Source:        h.LiveQuote.Source,
+			QuotedAt:      h.LiveQuote.QuotedAt,
+			Stale:         h.LiveQuote.Stale,
+		}
+		if h.LiveQuote.FxRateUsed != nil {
+			s := string(*h.LiveQuote.FxRateUsed)
+			lq.FxRateUsed = &s
+		}
+		res.LiveQuote = lq
+	}
+	return res
 }
 
 func toDebtResponse(v inbound.DebtView) dto.DebtResponse {
@@ -334,5 +367,6 @@ func toPreferencesDocument(p model.Preferences) dto.PreferencesDocument {
 		DefaultView:   string(p.DefaultView),
 		HistoryPeriod: string(p.HistoryPeriod),
 		Language:      string(p.Language),
+		ArsFxRate:     string(p.ArsFxRate),
 	}
 }

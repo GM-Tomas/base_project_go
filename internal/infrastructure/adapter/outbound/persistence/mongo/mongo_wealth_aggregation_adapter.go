@@ -20,10 +20,18 @@ type MongoWealthAggregationAdapter struct {
 	holdingsColl  *mongo.Collection
 	debtsColl     *mongo.Collection
 	platformsColl *mongo.Collection // read-only, see legacyPlatformTypes
+	valuator      outbound.HoldingValuator
 }
 
 func NewMongoWealthAggregationAdapter(db *MongoDB) *MongoWealthAggregationAdapter {
 	return &MongoWealthAggregationAdapter{holdingsColl: db.Holdings, debtsColl: db.Debts, platformsColl: db.Platforms}
+}
+
+// WithValuator attaches a live market valuator so MARKET holdings reflect near-real-time prices in every
+// wealth summary, snapshot, projection, and class breakdown.
+func (a *MongoWealthAggregationAdapter) WithValuator(v outbound.HoldingValuator) *MongoWealthAggregationAdapter {
+	a.valuator = v
+	return a
 }
 
 // debtTotals is what the user owes, from their debts' balances and monthly payments. As with holdings
@@ -80,6 +88,53 @@ func amountsOf(docs []holdingDoc) []amount {
 	return amounts
 }
 
+// resolveAmounts starts from stored values and refreshes only MARKET holdings via valuator (zero overhead
+// when the user holds no MARKET assets or valuator is nil).
+func resolveAmounts(
+	ctx context.Context,
+	userId model.UserId,
+	docs []holdingDoc,
+	valuator outbound.HoldingValuator,
+) []amount {
+	amounts := amountsOf(docs)
+	if valuator == nil {
+		return amounts
+	}
+	var (
+		marketIdx      []int
+		marketHoldings []model.Holding
+	)
+	for i, doc := range docs {
+		if !amounts[i].readable {
+			continue
+		}
+		mode, qty, inst, ok := readMarketConfig(doc)
+		if !ok {
+			continue
+		}
+		marketIdx = append(marketIdx, i)
+		marketHoldings = append(marketHoldings, model.Holding{
+			UserId:      userId,
+			Value:       amounts[i].value,
+			PricingMode: mode,
+			Quantity:    qty,
+			Instrument:  inst,
+			UpdatedAt:   doc.UpdatedAt,
+		})
+	}
+	if len(marketHoldings) == 0 {
+		return amounts
+	}
+	valued, err := valuator.ValuateHoldings(ctx, userId, marketHoldings)
+	if err != nil || len(valued) != len(marketIdx) {
+		return amounts
+	}
+	for j, idx := range marketIdx {
+		amounts[idx].value = valued[j].Value
+	}
+	return amounts
+}
+
 // returnsOf is each holding counted in the assets with its class and its own expected return, if it has one
 // (a class the domain can't read is none: no class default applies to it).
 func returnsOf(docs []holdingDoc, amounts []amount) []model.HoldingReturn {
@@ -101,7 +156,8 @@ func (a *MongoWealthAggregationAdapter) Totals(ctx context.Context, userId model
 	)
 	err := parallel.Run(ctx,
 		func(ctx context.Context) (err error) {
-			docs, err = readHoldings(ctx, a.holdingsColl, userId, "asset_class", "value_usd", "expected_return_pct")
+			docs, err = readHoldings(ctx, a.holdingsColl, userId,
+				"asset_class", "value_usd", "expected_return_pct", "pricing_mode", "quantity", "instrument", "updated_at")
 			return err
 		},
 		func(ctx context.Context) (err error) {
@@ -112,7 +168,7 @@ func (a *MongoWealthAggregationAdapter) Totals(ctx context.Context, userId model
 	if err != nil {
 		return outbound.WealthTotals{}, err
 	}
-	amounts := amountsOf(docs)
+	amounts := resolveAmounts(ctx, userId, docs, a.valuator)
 	return outbound.WealthTotals{Assets: assetsOf(amounts), Debts: debts.Balance, Returns: returnsOf(docs, amounts)}, nil
 }
 
@@ -130,7 +186,7 @@ func (a *MongoWealthAggregationAdapter) Breakdown(
 	err := parallel.Run(ctx,
 		func(ctx context.Context) (err error) {
 			docs, types, err = holdingsWithTypes(ctx, a.holdingsColl, a.platformsColl, userId,
-				"asset_class", "platform_name", "value_usd", "expected_return_pct")
+				"asset_class", "platform_name", "value_usd", "expected_return_pct", "pricing_mode", "quantity", "instrument", "updated_at")
 			return err
 		},
 		func(ctx context.Context) (err error) {
@@ -141,7 +197,7 @@ func (a *MongoWealthAggregationAdapter) Breakdown(
 	if err != nil {
 		return outbound.WealthBreakdown{}, err
 	}
-	amounts := amountsOf(docs)
+	amounts := resolveAmounts(ctx, userId, docs, a.valuator)
 	return outbound.WealthBreakdown{
 		Assets:       assetsOf(amounts),
 		Debts:        debts,
@@ -153,11 +209,12 @@ func (a *MongoWealthAggregationAdapter) Breakdown(
 
 // ByAssetClass reads just what the class breakdown needs.
 func (a *MongoWealthAggregationAdapter) ByAssetClass(ctx context.Context, userId model.UserId) ([]outbound.AssetClassAggregate, error) {
-	docs, err := readHoldings(ctx, a.holdingsColl, userId, "asset_class", "value_usd")
+	docs, err := readHoldings(ctx, a.holdingsColl, userId,
+		"asset_class", "value_usd", "pricing_mode", "quantity", "instrument", "updated_at")
 	if err != nil {
 		return nil, err
 	}
-	return classBreakdown(docs, amountsOf(docs)), nil
+	return classBreakdown(docs, resolveAmounts(ctx, userId, docs, a.valuator)), nil
 }
 
 func assetsOf(amounts []amount) model.Money {

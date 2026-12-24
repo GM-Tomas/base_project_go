@@ -24,6 +24,7 @@ type PreferencesCommand struct {
 	DefaultView   string
 	HistoryPeriod string
 	Language      string
+	ArsFxRate     string
 }
 
 type PreferencesUseCase interface {

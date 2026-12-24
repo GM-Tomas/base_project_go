@@ -23,6 +23,11 @@ type Config struct {
 	DevUserID           string // non-empty: requests WITHOUT a token act as this user (tokens are still verified); never honored on Vercel
 	DocsPassword        string // non-empty puts Swagger/OpenAPI behind basic auth (user "docs")
 	HideDocs            bool   // on Vercel without DOCS_PASSWORD the docs aren't served at all
+	// Optional market data API keys: all public providers (Binance, DolarAPI, CriptoYa, Data912, BYMA, Yahoo)
+	// work without any keys; setting Alpaca or CoinGecko Demo keys unlocks higher limits and IEX batch snapshots.
+	AlpacaAPIKey    string
+	AlpacaAPISecret string
+	CoinGeckoAPIKey string
 	// Preview is a Vercel preview deployment. The project's MONGODB_URI reaches previews too, so a preview
 	// never connects to the database (see app.BuildApp); app previews run on demo data in the browser.
 	Preview bool
@@ -49,6 +54,9 @@ func LoadConfig() Config {
 		DevUserID:           devUserID(),
 		DocsPassword:        os.Getenv("DOCS_PASSWORD"),
 		HideDocs:            os.Getenv("VERCEL") != "" && os.Getenv("DOCS_PASSWORD") == "",
+		AlpacaAPIKey:        strings.TrimSpace(os.Getenv("ALPACA_API_KEY")),
+		AlpacaAPISecret:     strings.TrimSpace(os.Getenv("ALPACA_API_SECRET")),
+		CoinGeckoAPIKey:     strings.TrimSpace(os.Getenv("COINGECKO_API_KEY")),
 		Preview:             os.Getenv("VERCEL") != "" && vercelTarget() == "preview",
 	}
 }

@@ -22,6 +22,7 @@ type preferencesDoc struct {
 	DefaultView   string                 `bson:"default_view,omitempty"`
 	HistoryPeriod string                 `bson:"history_period,omitempty"`
 	Language      string                 `bson:"language,omitempty"`
+	ArsFxRate     string                 `bson:"ars_fx_rate,omitempty"`
 	UpdatedAt     time.Time              `bson:"updated_at"`
 }
 
@@ -80,6 +81,7 @@ func (r *MongoPreferencesRepository) Save(ctx context.Context, userId model.User
 		DefaultView:   string(preferences.DefaultView),
 		HistoryPeriod: string(preferences.HistoryPeriod),
 		Language:      string(preferences.Language),
+		ArsFxRate:     string(preferences.ArsFxRate),
 		UpdatedAt:     r.clock(),
 	}
 	_, err := r.coll.ReplaceOne(ctx, bson.M{"_id": doc.UserID}, doc, options.Replace().SetUpsert(true))
@@ -103,6 +105,9 @@ func readPreferences(doc preferencesDoc) model.Preferences {
 	}
 	if language, err := model.ParseLanguage(doc.Language); err == nil {
 		preferences.Language = language
+	}
+	if arsFxRate, err := model.ParseArsFxRatePreference(doc.ArsFxRate); err == nil {
+		preferences.ArsFxRate = arsFxRate
 	}
 	return preferences
 }

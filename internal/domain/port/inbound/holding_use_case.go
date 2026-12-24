@@ -7,12 +7,25 @@ import (
 	"github.com/GM-Tomas/base_project_go/internal/domain/model"
 )
 
+// InstrumentInput is the market instrument sent when creating or editing a MARKET holding.
+type InstrumentInput struct {
+	Kind          string
+	Symbol        string
+	QuoteCurrency string
+	PricingUnit   int
+	FxRate        *string
+}
+
 type CreateHoldingCommand struct {
 	UserId     model.UserId
 	Name       string
 	AssetClass string
 	Platform   string
 	ValueUsd   float64
+	// PricingMode is MANUAL (default when blank) or MARKET.
+	PricingMode string
+	Quantity    *float64
+	Instrument  *InstrumentInput
 	// ExpectedReturnPct is roughly how much it grows in a year, if known.
 	ExpectedReturnPct *float64
 }
@@ -26,6 +39,9 @@ type UpdateHoldingCommand struct {
 	AssetClass        *string
 	Platform          *string
 	ValueUsd          *float64
+	PricingMode       *string
+	Quantity          Change[float64]
+	Instrument        Change[InstrumentInput]
 	ValueChangeReason string
 	OccurredAt        *time.Time
 	Note              string
