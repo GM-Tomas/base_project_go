@@ -27,7 +27,9 @@ internal/
 │   └── service/                          # Orquestación de servicios (HoldingService, WealthQueryService, etc.)
 ├── infrastructure/                       # CAPA DE INFRAESTRUCTURA (Detalles de IO y adaptadores)
 │   ├── adapter/
-│   │   ├── inbound/                      # Adaptadores HTTP (Chi Router, Handlers y Middlewares)
+│   │   ├── inbound/
+│   │   │   ├── http/                     # Adaptadores HTTP REST (Chi Router, Handlers y Middlewares)
+│   │   │   └── mcp/                      # Servidor MCP Streamable HTTP Stateless + OAuth 2.0 RFC 9728
 │   │   └── outbound/                     # Adaptador de Persistencia (MongoDB)
 │   ├── app/                              # Bootstrapper compartido (local & serverless Vercel)
 │   └── config/                           # Configuración y variables de entorno
@@ -54,6 +56,7 @@ Sin `AUTH_DEV_USER_ID` la API exige JWT reales de Supabase. En Vercel se ignora 
 Si antes de este cambio cargaste datos en local con la sesión iniciada, quedaron guardados bajo el usuario de dev: se ven con
 "Skip login (dev)".
 - API REST: `http://localhost:8080`
+- **Servidor MCP (Streamable HTTP)**: `http://localhost:8080/mcp`
 - **Swagger UI Interactivo**: `http://localhost:8080/swagger` o `http://localhost:8080/docs`
 - **Especificación OpenAPI 3.1 JSON**: `http://localhost:8080/api/v1/openapi.json`
 
@@ -109,6 +112,8 @@ después de cambiar `DOCS_PASSWORD` hay que redeployar. En local sigue abierta s
 | `SUPABASE_URL` | Sí | `https://<ref>.supabase.co`: el **mismo** proyecto que usa el frontend para el login. Solo se usa para validar los JWT (JWKS e issuer). |
 | `DOCS_PASSWORD` | No | Protege `/docs`, `/swagger` y `openapi.json` con basic auth (usuario `docs`). En Vercel, sin ella esas rutas dan `404`. |
 | `FRONTEND_ORIGIN` | Opcional | Orígenes CORS separados por coma. Default: `localhost:3000` y `https://base-project-fe.vercel.app`. Nunca `https://*.vercel.app`: cualquiera puede desplegar ahí. |
+| `MCP_PUBLIC_URL` | Opcional | Fija el origen público anunciado en `/.well-known/oauth-protected-resource` (ej. `https://tu-api.vercel.app`). Si no se define, se deduce del header `Host`. |
+| `MCP_OAUTH_CLIENT_IDS` | Opcional | Lista separada por comas de `client_id` OAuth 2.1 aprobados en Supabase Auth para `/mcp`. Cuando se define, `/mcp` rechaza tokens de sesión web comunes y solo acepta tokens emitidos a esos clientes OAuth. |
 
 **Deploys de preview** (cada rama o PR: en Vercel, `VERCEL=1` con `VERCEL_TARGET_ENV=preview`, o `VERCEL_ENV=preview` si
 falta): la API **nunca se conecta a MongoDB**, aunque
@@ -283,3 +288,21 @@ La app es multi-usuario: cada persona inicia sesión con su propia cuenta de Sup
 | `GET` | `/api/v1/wealth/snapshots` | History | Sí |
 | `POST` | `/api/v1/wealth/snapshots` | History → "Save a snapshot" (sin cuerpo) y "Add a past checkpoint" (con `capturedAt` y `totalValueUsd`: `source: MANUAL`); `409` si ya hay uno en ese segundo o al superar 5000 | Sí |
 | `DELETE` | `/api/v1/wealth/snapshots/{id}` | History → "Delete checkpoint" (`404` si no existe o es ajeno) | Sí |
+| `GET` | `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` | Descubrimiento OAuth 2.0 Protected Resource Metadata (RFC 9728) para clientes MCP | No |
+| `POST` | `/mcp` | Servidor MCP (Streamable HTTP *Stateless*, spec `2026-07-28` + compatibilidad `2025-*`) | Sí |
+
+---
+
+## 🤖 Servidor MCP (Model Context Protocol)
+
+El adaptador `internal/infrastructure/adapter/inbound/mcp/` expone todo el dominio sobre el SDK oficial de Go (`github.com/modelcontextprotocol/go-sdk/mcp`) en `POST /mcp`, en modo **Streamable HTTP Stateless** (`application/json` directo, sin streams SSE abiertos, ideal para Vercel Fluid Compute) e invocando directamente los puertos inbound en memoria:
+
+- **Descubrimiento y Autenticación (OAuth 2.1 + Bearer JWT):**
+  - Sin token, `/mcp` responde `401` con el desafío `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`, apuntando al servidor OAuth 2.1 de Supabase (`SUPABASE_URL/auth/v1`).
+  - Los tokens se verifican contra el mismo JWKS asimétrico de Supabase (y en local respetan `AUTH_DEV_USER_ID` cuando no se envía token). Si se define `MCP_OAUTH_CLIENT_IDS`, `/mcp` exige además que el claim `client_id` pertenezca a uno de los clientes OAuth aprobados.
+  - En deploys de preview (`cfg.Preview`), `/mcp` responde `503` (`preview-without-data`) sin conectarse a MongoDB.
+- **Superficie MCP:**
+  - **24 tools tipadas** con `InputSchema`, `OutputSchema` (`structuredContent`) y `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`): `get_portfolio_overview`, `list_holdings`, `create_holdings` (individual o por lotes hasta 100 con `dryRun: true`), `update_holding`, `set_expected_returns`, `delete_holding`, `list_debts`, `create_debt`, `update_debt`, `delete_debt`, `list_movements`, `summarize_movements`, `record_movement`, `undo_movement`, `project_wealth`, `list_snapshots`, `create_snapshot`, `delete_snapshot`, `create_asset_class`, `update_asset_class`, `delete_asset_class`, `update_platform`, `get_preferences`, `update_preferences`.
+  - **Resources:** `wealth://overview` (foto JSON completa en una lectura) y `wealth://guide` (guía contable en Markdown).
+  - **Prompts:** `portfolio_review` e `import_statement`.
+

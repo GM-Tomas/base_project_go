@@ -386,3 +386,36 @@ func TestAuthMiddleware_BearerSchemeIsCaseInsensitive(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
+
+func TestValidateToken_WithAllowedClientIDs(t *testing.T) {
+	priv, set := newKey(t)
+	base := middleware.NewStaticJWTValidator(set, testIssuer, testAudience)
+	mcpOnly := base.WithAllowedClientIDs([]string{"claude-client", "chatgpt-client"})
+
+	// Empty list leaves the validator unchanged.
+	assert.Same(t, base, base.WithAllowedClientIDs(nil))
+	assert.Same(t, base, base.WithAllowedClientIDs([]string{"  "}))
+
+	webSessionToken := sign(t, priv, nil)
+	approvedOAuthToken := sign(t, priv, func(b *jwt.Builder) *jwt.Builder {
+		return b.Claim("client_id", "claude-client")
+	})
+	otherOAuthToken := sign(t, priv, func(b *jwt.Builder) *jwt.Builder {
+		return b.Claim("client_id", "unapproved-client")
+	})
+
+	// Base validator (REST API) accepts normal browser session tokens without client_id.
+	_, err := base.ValidateToken(context.Background(), webSessionToken)
+	require.NoError(t, err)
+
+	// MCP validator with allowlist rejects normal browser session tokens and unapproved OAuth clients.
+	_, err = mcpOnly.ValidateToken(context.Background(), webSessionToken)
+	assert.EqualError(t, err, "jwt missing approved client_id claim")
+
+	_, err = mcpOnly.ValidateToken(context.Background(), otherOAuthToken)
+	assert.EqualError(t, err, "oauth client_id is not approved for MCP access")
+
+	// Approved OAuth client token passes.
+	_, err = mcpOnly.ValidateToken(context.Background(), approvedOAuthToken)
+	require.NoError(t, err)
+}

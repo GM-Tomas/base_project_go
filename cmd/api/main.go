@@ -41,6 +41,7 @@ func main() {
 	go func() {
 		log.Printf("BASE Wealth API is listening on http://localhost:%s", cfg.Port)
 		log.Printf("Interactive Swagger UI available at http://localhost:%s/swagger", cfg.Port)
+		log.Printf("MCP server (Streamable HTTP) available at http://localhost:%s/mcp", cfg.Port)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErrors <- err
 		}

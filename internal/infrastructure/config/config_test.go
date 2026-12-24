@@ -37,3 +37,16 @@ func TestPreviewOnlyOnVercelPreviews(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPConfigParsing(t *testing.T) {
+	t.Setenv("MCP_PUBLIC_URL", " https://api.base.wealth/ ")
+	t.Setenv("MCP_OAUTH_CLIENT_IDS", " chatgpt-client , claude-client , ")
+
+	cfg := LoadConfig()
+	if cfg.MCPPublicURL != "https://api.base.wealth" {
+		t.Fatalf("MCPPublicURL = %q, want https://api.base.wealth", cfg.MCPPublicURL)
+	}
+	if len(cfg.MCPAllowedClientIDs) != 2 || cfg.MCPAllowedClientIDs[0] != "chatgpt-client" || cfg.MCPAllowedClientIDs[1] != "claude-client" {
+		t.Fatalf("MCPAllowedClientIDs = %v, want [chatgpt-client claude-client]", cfg.MCPAllowedClientIDs)
+	}
+}

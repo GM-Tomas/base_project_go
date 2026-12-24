@@ -10,6 +10,7 @@ import (
 	"github.com/GM-Tomas/base_project_go/internal/domain/model"
 	appHttp "github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/http"
 	"github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/http/middleware"
+	mcpAdapter "github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/mcp"
 	mongopersistence "github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/outbound/persistence/mongo"
 	"github.com/GM-Tomas/base_project_go/internal/infrastructure/config"
 )
@@ -23,6 +24,8 @@ func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
 	// What every deployment's router has, previews included.
 	routes := appHttp.RouterParams{
 		AllowedOrigins: cfg.AllowedOrigins,
+		AuthIssuer:     cfg.AuthIssuer,
+		MCPPublicURL:   cfg.MCPPublicURL,
 		HealthHandler:  appHttp.NewHealthHandler(),
 		DocsPassword:   cfg.DocsPassword,
 		HideDocs:       cfg.HideDocs,
@@ -55,6 +58,7 @@ func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
 	wealthAggAdapter := mongopersistence.NewMongoWealthAggregationAdapter(mongoDB)
 	classSettingsRepo := mongopersistence.NewMongoAssetClassSettingsRepository(mongoDB)
 	platformSettingsRepo := mongopersistence.NewMongoPlatformSettingsRepository(mongoDB)
+	preferencesRepo := mongopersistence.NewMongoPreferencesRepository(mongoDB)
 	classDefaults := appService.NewClassDefaults(cfg.DefaultAssetClasses, cfg.LiquidAssetClasses)
 
 	// Application Services
@@ -65,6 +69,7 @@ func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
 	assetClassService := appService.NewAssetClassService(transactions, holdingRepo, classSettingsRepo, quotaRepo, wealthAggAdapter, classDefaults, appService.RealClock)
 	snapshotService := appService.NewSnapshotService(snapshotRepo, wealthAggAdapter, appService.RealClock)
 	projectionService := appService.NewProjectionService(wealthAggAdapter, debtRepo, classSettingsRepo, appService.RealClock)
+	preferencesService := appService.NewPreferencesService(preferencesRepo)
 	wealthService := appService.NewWealthQueryService(
 		wealthAggAdapter,
 		snapshotRepo,
@@ -74,16 +79,26 @@ func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
 		classDefaults,
 	)
 
-	// HTTP Handlers
+	// HTTP & MCP Inbound Adapters
 	routes.HoldingHandler = appHttp.NewHoldingHandler(holdingService)
 	routes.DebtHandler = appHttp.NewDebtHandler(debtService)
-	routes.PreferencesHandler = appHttp.NewPreferencesHandler(
-		appService.NewPreferencesService(mongopersistence.NewMongoPreferencesRepository(mongoDB)))
+	routes.PreferencesHandler = appHttp.NewPreferencesHandler(preferencesService)
 	routes.MovementHandler = appHttp.NewMovementHandler(movementService)
 	routes.PlatformHandler = appHttp.NewPlatformHandler(platformService)
 	routes.AssetClassHandler = appHttp.NewAssetClassHandler(assetClassService)
 	routes.WealthHandler = appHttp.NewWealthHandler(wealthService, snapshotService, projectionService)
 	routes.SwaggerHandler = appHttp.NewSwaggerHandler()
+	routes.MCPHandler = mcpAdapter.NewHTTPHandler(mcpAdapter.NewServer(mcpAdapter.Dependencies{
+		Wealth:       wealthService,
+		Holdings:     holdingService,
+		Debts:        debtService,
+		Movements:    movementService,
+		Platforms:    platformService,
+		AssetClasses: assetClassService,
+		Snapshots:    snapshotService,
+		Projections:  projectionService,
+		Preferences:  preferencesService,
+	}))
 
 	// Supabase JWT validation. The JWKS is fetched lazily, so this works offline too.
 	supabaseValidator, err := middleware.NewSupabaseJWTValidator(
@@ -95,7 +110,10 @@ func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
 		cleanup()
 		return nil, fmt.Errorf("configuring JWT validation: %w", err)
 	}
+	mcpSupabaseValidator := supabaseValidator.WithAllowedClientIDs(cfg.MCPAllowedClientIDs)
+
 	var jwtValidator middleware.JWTValidator = supabaseValidator
+	var mcpValidator middleware.JWTValidator = mcpSupabaseValidator
 	if cfg.DevUserID != "" {
 		devUser, err := model.ParseUserId(cfg.DevUserID)
 		if err != nil {
@@ -104,9 +122,11 @@ func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
 		}
 		log.Printf("WARNING: requests without a token act as user %s (AUTH_DEV_USER_ID); tokens are still verified", cfg.DevUserID)
 		jwtValidator = middleware.DevValidator{UserId: devUser, Tokens: supabaseValidator}
+		mcpValidator = middleware.DevValidator{UserId: devUser, Tokens: mcpSupabaseValidator}
 	}
 
 	routes.JWTValidator = jwtValidator
+	routes.MCPJWTValidator = mcpValidator
 
 	return &App{
 		Handler: appHttp.NewRouter(routes),

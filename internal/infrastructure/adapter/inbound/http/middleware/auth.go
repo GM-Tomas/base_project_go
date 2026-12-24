@@ -32,9 +32,10 @@ var (
 )
 
 type SupabaseJWTValidator struct {
-	keys     func(ctx context.Context) (jwk.Set, error)
-	issuer   string
-	audience string
+	keys             func(ctx context.Context) (jwk.Set, error)
+	issuer           string
+	audience         string
+	allowedClientIDs map[string]struct{}
 }
 
 // NewSupabaseJWTValidator verifies tokens against the Supabase JWKS (asymmetric signing keys), fetched
@@ -57,6 +58,27 @@ func NewStaticJWTValidator(keySet jwk.Set, issuer, audience string) *SupabaseJWT
 		issuer:   issuer,
 		audience: audience,
 	}
+}
+
+// WithAllowedClientIDs returns a validator sharing the same JWKS cache that also requires the JWT's
+// client_id claim to match one of clientIDs (when clientIDs is non-empty). Used on /mcp when
+// MCP_OAUTH_CLIENT_IDS is set so normal browser session tokens can't be replayed against MCP tools.
+func (v *SupabaseJWTValidator) WithAllowedClientIDs(clientIDs []string) *SupabaseJWTValidator {
+	if len(clientIDs) == 0 {
+		return v
+	}
+	allowed := make(map[string]struct{}, len(clientIDs))
+	for _, id := range clientIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			allowed[trimmed] = struct{}{}
+		}
+	}
+	if len(allowed) == 0 {
+		return v
+	}
+	clone := *v
+	clone.allowedClientIDs = allowed
+	return &clone
 }
 
 // DevValidator makes requests that carry no token (see JWTValidator) act as a fixed user, so "Skip login
@@ -105,6 +127,17 @@ func (v *SupabaseJWTValidator) ValidateToken(ctx context.Context, tokenStr strin
 	// Anonymous sign-ins are off in Supabase; refuse their tokens anyway in case that setting ever flips.
 	if anon, ok := tok.Get("is_anonymous"); ok && anon == true {
 		return model.UserId{}, errors.New("anonymous sessions are not allowed")
+	}
+
+	if len(v.allowedClientIDs) > 0 {
+		rawClientID, ok := tok.Get("client_id")
+		clientID, isStr := rawClientID.(string)
+		if !ok || !isStr {
+			return model.UserId{}, errors.New("jwt missing approved client_id claim")
+		}
+		if _, approved := v.allowedClientIDs[clientID]; !approved {
+			return model.UserId{}, errors.New("oauth client_id is not approved for MCP access")
+		}
 	}
 
 	sub := tok.Subject()
