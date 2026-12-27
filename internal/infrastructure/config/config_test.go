@@ -50,3 +50,14 @@ func TestMCPConfigParsing(t *testing.T) {
 		t.Fatalf("MCPAllowedClientIDs = %v, want [chatgpt-client claude-client]", cfg.MCPAllowedClientIDs)
 	}
 }
+
+func TestGuardianAPIKeyConfig(t *testing.T) {
+	t.Setenv("GUARDIAN_API_KEY", "  guardian-test-key  ")
+	if got := LoadConfig().GuardianAPIKey; got != "guardian-test-key" {
+		t.Fatalf("GuardianAPIKey = %q, want guardian-test-key", got)
+	}
+	t.Setenv("GUARDIAN_API_KEY", "")
+	if got := LoadConfig().GuardianAPIKey; got != "" {
+		t.Fatalf("GuardianAPIKey = %q, want empty", got)
+	}
+}

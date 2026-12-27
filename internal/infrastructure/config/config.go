@@ -28,6 +28,9 @@ type Config struct {
 	AlpacaAPIKey    string
 	AlpacaAPISecret string
 	CoinGeckoAPIKey string
+	// Optional free news provider API key: Google News RSS and GDELT work without keys; setting
+	// GUARDIAN_API_KEY enables The Guardian Open Platform provider.
+	GuardianAPIKey string
 	// Preview is a Vercel preview deployment. The project's MONGODB_URI reaches previews too, so a preview
 	// never connects to the database (see app.BuildApp); app previews run on demo data in the browser.
 	Preview bool
@@ -57,6 +60,7 @@ func LoadConfig() Config {
 		AlpacaAPIKey:        strings.TrimSpace(os.Getenv("ALPACA_API_KEY")),
 		AlpacaAPISecret:     strings.TrimSpace(os.Getenv("ALPACA_API_SECRET")),
 		CoinGeckoAPIKey:     strings.TrimSpace(os.Getenv("COINGECKO_API_KEY")),
+		GuardianAPIKey:      strings.TrimSpace(os.Getenv("GUARDIAN_API_KEY")),
 		Preview:             os.Getenv("VERCEL") != "" && vercelTarget() == "preview",
 	}
 }

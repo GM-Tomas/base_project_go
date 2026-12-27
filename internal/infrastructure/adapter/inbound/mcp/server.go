@@ -42,6 +42,7 @@ type Dependencies struct {
 	Projections  inbound.ProjectionUseCase
 	Preferences  inbound.PreferencesUseCase
 	Market       inbound.MarketUseCase
+	News         inbound.NewsUseCase
 }
 
 // NewServer builds the application's MCP server with all domain tools, resources, and prompts registered
@@ -58,6 +59,9 @@ func NewServer(deps Dependencies) *sdkmcp.Server {
 	registerTools(server, deps)
 	if deps.Market != nil {
 		registerMarketTools(server, deps)
+	}
+	if deps.News != nil {
+		registerNewsTools(server, deps)
 	}
 	registerResourcesAndPrompts(server, deps)
 
@@ -180,6 +184,10 @@ func isDomainValidationError(err error) bool {
 		model.ErrInstrumentRequired,
 		model.ErrQuantityRequired,
 		model.ErrInvalidInstrumentKey,
+		model.ErrInvalidNewsQuery,
+		model.ErrInvalidNewsLimit,
+		model.ErrInvalidNewsProvider,
+		model.ErrInvalidMaxAssets,
 	} {
 		if errors.Is(err, target) {
 			return true

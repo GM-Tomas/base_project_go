@@ -116,6 +116,7 @@ después de cambiar `DOCS_PASSWORD` hay que redeployar. En local sigue abierta s
 | `MCP_OAUTH_CLIENT_IDS` | Opcional | Lista separada por comas de `client_id` OAuth 2.1 aprobados en Supabase Auth para `/mcp`. Cuando se define, `/mcp` rechaza tokens de sesión web comunes y solo acepta tokens emitidos a esos clientes OAuth. |
 | `ALPACA_API_KEY` / `ALPACA_API_SECRET` | Opcional | Habilita snapshots IEX en tiempo real por lotes para stocks/ETFs de EE. UU. (sin ellas funcionan automáticamente Data912 + Yahoo Finance). |
 | `COINGECKO_API_KEY` | Opcional | Clave Demo gratuita de CoinGecko para mayor cuota en el fallback de tokens cripto fuera de Binance. |
+| `GUARDIAN_API_KEY` | Opcional | Habilita The Guardian Open Platform como tercera fuente en los endpoints de noticias (Google News RSS y GDELT funcionan sin API key). |
 
 **Deploys de preview** (cada rama o PR: en Vercel, `VERCEL=1` con `VERCEL_TARGET_ENV=preview`, o `VERCEL_ENV=preview` si
 falta): la API **nunca se conecta a MongoDB**, aunque
@@ -293,6 +294,8 @@ La app es multi-usuario: cada persona inicia sesión con su propia cuenta de Sup
 | `GET` | `/api/v1/market/fx` | Cotizaciones near real-time del dólar en Argentina (Blue, MEP, CCL, Oficial, Cripto, Mayorista, Tarjeta; DolarAPI + fallback CriptoYa) | Sí |
 | `GET` | `/api/v1/market/quotes?symbols=...` | Cotizaciones near real-time por `KIND:SYMBOL` (Cripto, Stocks US/globales, CEDEARs, ONs, Bonos, Letras, Acciones AR, FX) | Sí |
 | `GET` | `/api/v1/market/portfolio-quotes` | Cotizaciones únicamente de los activos `MARKET` que holdea el usuario + tipos de cambio argentinos | Sí |
+| `GET` | `/api/v1/news?q=...` | Noticias normalizadas y deduplicadas desde Google News RSS, GDELT DOC 2.0 y The Guardian (opcional con `GUARDIAN_API_KEY`) | Sí |
+| `GET` | `/api/v1/news/portfolio` | Noticias relacionadas a los activos que holdea el usuario (`MARKET` y `MANUAL`), ordenadas de más reciente a más antigua | Sí |
 | `GET` | `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` | Descubrimiento OAuth 2.0 Protected Resource Metadata (RFC 9728) para clientes MCP | No |
 | `POST` | `/mcp` | Servidor MCP (Streamable HTTP *Stateless*, spec `2026-07-28` + compatibilidad `2025-*`) | Sí |
 
@@ -307,7 +310,7 @@ El adaptador `internal/infrastructure/adapter/inbound/mcp/` expone todo el domin
   - Los tokens se verifican contra el mismo JWKS asimétrico de Supabase (y en local respetan `AUTH_DEV_USER_ID` cuando no se envía token). Si se define `MCP_OAUTH_CLIENT_IDS`, `/mcp` exige además que el claim `client_id` pertenezca a uno de los clientes OAuth aprobados.
   - En deploys de preview (`cfg.Preview`), `/mcp` responde `503` (`preview-without-data`) sin conectarse a MongoDB.
 - **Superficie MCP:**
-  - **27 tools tipadas** con `InputSchema`, `OutputSchema` (`structuredContent`) y `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`): `get_portfolio_overview`, `list_holdings`, `create_holdings` (individual o por lotes hasta 100 con `dryRun: true`), `update_holding`, `set_expected_returns`, `delete_holding`, `list_debts`, `create_debt`, `update_debt`, `delete_debt`, `list_movements`, `summarize_movements`, `record_movement`, `undo_movement`, `project_wealth`, `list_snapshots`, `create_snapshot`, `delete_snapshot`, `create_asset_class`, `update_asset_class`, `delete_asset_class`, `update_platform`, `get_preferences`, `update_preferences`, `get_fx_rates`, `get_market_quotes`, `get_portfolio_quotes`.
+  - **29 tools tipadas** con `InputSchema`, `OutputSchema` (`structuredContent`) y `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`): `get_portfolio_overview`, `list_holdings`, `create_holdings` (individual o por lotes hasta 100 con `dryRun: true`), `update_holding`, `set_expected_returns`, `delete_holding`, `list_debts`, `create_debt`, `update_debt`, `delete_debt`, `list_movements`, `summarize_movements`, `record_movement`, `undo_movement`, `project_wealth`, `list_snapshots`, `create_snapshot`, `delete_snapshot`, `create_asset_class`, `update_asset_class`, `delete_asset_class`, `update_platform`, `get_preferences`, `update_preferences`, `get_fx_rates`, `get_market_quotes`, `get_portfolio_quotes`, `search_news`, `get_portfolio_news`.
   - **Resources:** `wealth://overview` (foto JSON completa en una lectura) y `wealth://guide` (guía contable en Markdown).
   - **Prompts:** `portfolio_review` e `import_statement`.
 
