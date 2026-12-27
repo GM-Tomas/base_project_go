@@ -135,6 +135,10 @@ func parseProvidersParam(raw string) ([]model.NewsProvider, []errors.ValidationE
 		if item == "" {
 			continue
 		}
+		if strings.EqualFold(item, string(model.NewsProviderAll)) {
+			providers = append(providers, model.NewsProviderAll)
+			continue
+		}
 		parsed, err := model.ParseNewsProvider(item)
 		if err != nil {
 			valErrs = append(valErrs, errors.ValidationError{Field: "providers", Message: err.Error()})

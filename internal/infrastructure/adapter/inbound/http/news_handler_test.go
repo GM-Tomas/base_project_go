@@ -126,12 +126,21 @@ func TestNewsHandler_SearchAndPortfolio(t *testing.T) {
 	prob := decode[middleware.ProblemDetail](t, rec)
 	assert.Len(t, prob.Errors, 3)
 
-	// 3. Portfolio endpoint derives query from held asset
+	// 3. Portfolio endpoint defaults to google_news only
 	rec = do(t, r, "GET", "/api/v1/news/portfolio?limit=5&maxAssets=3", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	pResp := decode[dto.NewsResponse](t, rec)
 	require.Len(t, pResp.Queries, 1)
 	assert.Equal(t, "Apple stock", pResp.Queries[0].Query)
 	assert.Equal(t, "CEDEAR:AAPL", pResp.Queries[0].InstrumentKey)
-	require.Len(t, pResp.Articles, 2)
+	require.Len(t, pResp.Articles, 1)
+	require.Len(t, pResp.Providers, 1)
+	assert.Equal(t, "google_news", pResp.Providers[0].Provider)
+
+	// 4. Passing providers=all expands to all configured sources
+	rec = do(t, r, "GET", "/api/v1/news/portfolio?limit=5&maxAssets=3&providers=all", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	pAll := decode[dto.NewsResponse](t, rec)
+	require.Len(t, pAll.Articles, 2)
+	require.Len(t, pAll.Providers, 2)
 }

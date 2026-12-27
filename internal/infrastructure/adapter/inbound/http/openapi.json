@@ -1923,9 +1923,10 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "default": "google_news"
             },
-            "description": "Lista separada por comas de fuentes a consultar (`google_news`, `gdelt`, `guardian`)."
+            "description": "Fuentes separadas por comas (default `google_news`). Usar `all` para consultar todas las fuentes configuradas o elegir entre: `google_news`, `google_news_ar`, `yahoo_finance`, `gdelt`, `guardian`, `finnhub`, `marketaux`, `alphavantage`, `gnews`, `alpaca`."
           },
           {
             "name": "refresh",
@@ -1997,9 +1998,10 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "default": "google_news"
             },
-            "description": "Lista separada por comas de fuentes a consultar (`google_news`, `gdelt`, `guardian`)."
+            "description": "Fuentes separadas por comas (default `google_news`). Usar `all` para consultar todas las fuentes configuradas o elegir entre: `google_news`, `google_news_ar`, `yahoo_finance`, `gdelt`, `guardian`, `finnhub`, `marketaux`, `alphavantage`, `gnews`, `alpaca`."
           },
           {
             "name": "refresh",
@@ -4586,8 +4588,15 @@
             "type": "string",
             "enum": [
               "google_news",
+              "google_news_ar",
+              "yahoo_finance",
               "gdelt",
-              "guardian"
+              "guardian",
+              "finnhub",
+              "marketaux",
+              "alphavantage",
+              "gnews",
+              "alpaca"
             ]
           },
           "content_preview": {
@@ -4610,8 +4619,15 @@
             "type": "string",
             "enum": [
               "google_news",
+              "google_news_ar",
+              "yahoo_finance",
               "gdelt",
-              "guardian"
+              "guardian",
+              "finnhub",
+              "marketaux",
+              "alphavantage",
+              "gnews",
+              "alpaca"
             ]
           },
           "status": {

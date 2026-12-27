@@ -230,14 +230,27 @@ func TestGuardianClient_DisabledAndEnabled(t *testing.T) {
 
 func TestNewDefaultProviders(t *testing.T) {
 	provs := news.NewDefaultProviders(news.DefaultConfig{})
-	require.Len(t, provs, 3)
-	assert.Equal(t, model.NewsProviderGoogleNews, provs[0].Name())
-	assert.True(t, provs[0].Enabled())
-	assert.Equal(t, model.NewsProviderGDELT, provs[1].Name())
-	assert.True(t, provs[1].Enabled())
-	assert.Equal(t, model.NewsProviderGuardian, provs[2].Name())
-	assert.False(t, provs[2].Enabled())
+	require.Len(t, provs, 10)
+	enabledByDefault := map[model.NewsProvider]bool{
+		model.NewsProviderGoogleNews:   true,
+		model.NewsProviderGoogleNewsAR: true,
+		model.NewsProviderYahooFinance: true,
+		model.NewsProviderGDELT:        true,
+	}
+	for _, p := range provs {
+		assert.Equal(t, enabledByDefault[p.Name()], p.Enabled(), string(p.Name()))
+	}
 
-	withKey := news.NewDefaultProviders(news.DefaultConfig{GuardianAPIKey: "test-key"})
-	assert.True(t, withKey[2].Enabled())
+	withKeys := news.NewDefaultProviders(news.DefaultConfig{
+		GuardianAPIKey:     "g",
+		FinnhubAPIKey:      "f",
+		MarketauxAPIKey:    "m",
+		AlphaVantageAPIKey: "a",
+		GNewsAPIKey:        "n",
+		AlpacaAPIKey:       "ak",
+		AlpacaAPISecret:    "as",
+	})
+	for _, p := range withKeys {
+		assert.True(t, p.Enabled(), string(p.Name()))
+	}
 }

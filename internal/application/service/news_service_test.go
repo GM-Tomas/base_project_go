@@ -100,7 +100,15 @@ func TestNewsService_PartialFailureRateLimitAndDedupe(t *testing.T) {
 		service.NewsServiceConfig{CacheTTL: 5 * time.Minute, DegradedCacheTTL: time.Minute},
 	)
 
-	res, err := svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "Bitcoin", Limit: 10})
+	// Default (empty Providers) queries ONLY google_news.
+	defRes, err := svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "Solana", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, defRes.Providers, 1)
+	assert.Equal(t, model.NewsProviderGoogleNews, defRes.Providers[0].Provider)
+	assert.Equal(t, int32(0), gdelt.calls.Load())
+
+	// Passing "all" expands across every configured provider.
+	res, err := svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "Bitcoin", Limit: 10, Providers: []model.NewsProvider{model.NewsProviderAll}})
 	require.NoError(t, err)
 	require.Len(t, res.Articles, 1)
 	assert.Equal(t, "Bitcoin jumps on ETF inflow surge", res.Articles[0].Title)
@@ -110,16 +118,16 @@ func TestNewsService_PartialFailureRateLimitAndDedupe(t *testing.T) {
 	assert.Equal(t, model.NewsStatusSkipped, res.Providers[2].Status)
 
 	// Second query with different term hits GDELT cooldown and does NOT call GDELT again.
-	res2, err := svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "Ethereum", Limit: 10})
+	res2, err := svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "Ethereum", Limit: 10, Providers: []model.NewsProvider{model.NewsProviderAll}})
 	require.NoError(t, err)
 	assert.Len(t, res2.Articles, 1)
 	assert.Equal(t, int32(1), gdelt.calls.Load())
 	assert.Equal(t, model.NewsStatusRateLimited, res2.Providers[1].Status)
 
 	// Same query hits L1 cache and doesn't re-call Google News.
-	_, err = svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "Bitcoin", Limit: 10})
+	_, err = svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "Bitcoin", Limit: 10, Providers: []model.NewsProvider{model.NewsProviderAll}})
 	require.NoError(t, err)
-	assert.Equal(t, int32(2), google.calls.Load())
+	assert.Equal(t, int32(3), google.calls.Load())
 }
 
 func TestNewsService_TotalOutageNotCachedAndPanicContained(t *testing.T) {
@@ -140,7 +148,7 @@ func TestNewsService_TotalOutageNotCachedAndPanicContained(t *testing.T) {
 	}
 
 	svc := service.NewNewsService([]outbound.NewsProvider{panicker, failer}, nil, nil, func() time.Time { return now })
-	res, err := svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "NVDA"})
+	res, err := svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "NVDA", Providers: []model.NewsProvider{model.NewsProviderAll}})
 	require.NoError(t, err)
 	assert.Empty(t, res.Articles)
 	assert.Equal(t, model.NewsStatusError, res.Providers[0].Status)
@@ -148,7 +156,7 @@ func TestNewsService_TotalOutageNotCachedAndPanicContained(t *testing.T) {
 	assert.Equal(t, model.NewsStatusError, res.Providers[1].Status)
 
 	// Retries immediately instead of serving cached total outage.
-	_, err = svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "NVDA"})
+	_, err = svc.SearchNews(context.Background(), inbound.NewsSearchParams{Query: "NVDA", Providers: []model.NewsProvider{model.NewsProviderAll}})
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), failer.calls.Load())
 }
@@ -211,7 +219,12 @@ func TestNewsService_GetPortfolioNews_CombinesForGDELTAndHandlesEmptyHoldings(t 
 	assert.Equal(t, int32(0), google.calls.Load())
 	assert.Equal(t, int32(0), gdelt.calls.Load())
 
-	res, err := svc.GetPortfolioNews(context.Background(), inbound.PortfolioNewsParams{UserId: userId, Limit: 10, MaxAssets: 5})
+	res, err := svc.GetPortfolioNews(context.Background(), inbound.PortfolioNewsParams{
+		UserId:    userId,
+		Limit:     10,
+		MaxAssets: 5,
+		Providers: []model.NewsProvider{model.NewsProviderAll},
+	})
 	require.NoError(t, err)
 	assert.Len(t, res.Queries, 2)
 	assert.Len(t, res.Articles, 3)

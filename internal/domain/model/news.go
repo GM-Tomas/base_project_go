@@ -17,16 +17,38 @@ import (
 type NewsProvider string
 
 const (
-	NewsProviderGoogleNews NewsProvider = "google_news"
-	NewsProviderGDELT      NewsProvider = "gdelt"
-	NewsProviderGuardian   NewsProvider = "guardian"
+	NewsProviderGoogleNews   NewsProvider = "google_news"
+	NewsProviderGoogleNewsAR NewsProvider = "google_news_ar"
+	NewsProviderYahooFinance NewsProvider = "yahoo_finance"
+	NewsProviderGDELT        NewsProvider = "gdelt"
+	NewsProviderGuardian     NewsProvider = "guardian"
+	NewsProviderFinnhub      NewsProvider = "finnhub"
+	NewsProviderMarketaux    NewsProvider = "marketaux"
+	NewsProviderAlphaVantage NewsProvider = "alphavantage"
+	NewsProviderGNews        NewsProvider = "gnews"
+	NewsProviderAlpaca       NewsProvider = "alpaca"
+
+	// NewsProviderAll expands a request to query every configured provider.
+	NewsProviderAll NewsProvider = "all"
 )
+
+// DefaultNewsProviders is queried when callers do not specify providers (fast, keyless, real-time).
+var DefaultNewsProviders = []NewsProvider{
+	NewsProviderGoogleNews,
+}
 
 // NewsProviders lists every supported news source in default display/priority order.
 var NewsProviders = []NewsProvider{
 	NewsProviderGoogleNews,
+	NewsProviderGoogleNewsAR,
+	NewsProviderYahooFinance,
 	NewsProviderGDELT,
 	NewsProviderGuardian,
+	NewsProviderFinnhub,
+	NewsProviderMarketaux,
+	NewsProviderAlphaVantage,
+	NewsProviderGNews,
+	NewsProviderAlpaca,
 }
 
 const (
@@ -50,7 +72,7 @@ const (
 var (
 	ErrInvalidNewsQuery    = fmt.Errorf("q must be between 1 and %d characters", MaxNewsQueryLength)
 	ErrInvalidNewsLimit    = fmt.Errorf("limit must be between 1 and %d", MaxNewsLimit)
-	ErrInvalidNewsProvider = fmt.Errorf("provider must be one of %s", joined(NewsProviders))
+	ErrInvalidNewsProvider = fmt.Errorf("provider must be one of %s, or all", joined(NewsProviders))
 	ErrInvalidMaxAssets    = fmt.Errorf("maxAssets must be between 1 and %d", MaxPortfolioNewsAssets)
 )
 

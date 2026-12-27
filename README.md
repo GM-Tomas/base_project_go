@@ -116,7 +116,11 @@ después de cambiar `DOCS_PASSWORD` hay que redeployar. En local sigue abierta s
 | `MCP_OAUTH_CLIENT_IDS` | Opcional | Lista separada por comas de `client_id` OAuth 2.1 aprobados en Supabase Auth para `/mcp`. Cuando se define, `/mcp` rechaza tokens de sesión web comunes y solo acepta tokens emitidos a esos clientes OAuth. |
 | `ALPACA_API_KEY` / `ALPACA_API_SECRET` | Opcional | Habilita snapshots IEX en tiempo real por lotes para stocks/ETFs de EE. UU. (sin ellas funcionan automáticamente Data912 + Yahoo Finance). |
 | `COINGECKO_API_KEY` | Opcional | Clave Demo gratuita de CoinGecko para mayor cuota en el fallback de tokens cripto fuera de Binance. |
-| `GUARDIAN_API_KEY` | Opcional | Habilita The Guardian Open Platform como tercera fuente en los endpoints de noticias (Google News RSS y GDELT funcionan sin API key). |
+| `GUARDIAN_API_KEY` | Opcional | Habilita `guardian` (The Guardian Open Platform) al ampliar la búsqueda de noticias. |
+| `FINNHUB_API_KEY` | Opcional | Habilita `finnhub` (company-news/market-news en tiempo real, 60 req/min gratis). |
+| `MARKETAUX_API_KEY` | Opcional | Habilita `marketaux` (noticias financieras por entidad/ticker). |
+| `ALPHA_VANTAGE_API_KEY` | Opcional | Habilita `alphavantage` (NEWS_SENTIMENT, 25 req/día gratis). |
+| `GNEWS_API_KEY` | Opcional | Habilita `gnews` (GNews.io search API). |
 
 **Deploys de preview** (cada rama o PR: en Vercel, `VERCEL=1` con `VERCEL_TARGET_ENV=preview`, o `VERCEL_ENV=preview` si
 falta): la API **nunca se conecta a MongoDB**, aunque
@@ -294,8 +298,8 @@ La app es multi-usuario: cada persona inicia sesión con su propia cuenta de Sup
 | `GET` | `/api/v1/market/fx` | Cotizaciones near real-time del dólar en Argentina (Blue, MEP, CCL, Oficial, Cripto, Mayorista, Tarjeta; DolarAPI + fallback CriptoYa) | Sí |
 | `GET` | `/api/v1/market/quotes?symbols=...` | Cotizaciones near real-time por `KIND:SYMBOL` (Cripto, Stocks US/globales, CEDEARs, ONs, Bonos, Letras, Acciones AR, FX) | Sí |
 | `GET` | `/api/v1/market/portfolio-quotes` | Cotizaciones únicamente de los activos `MARKET` que holdea el usuario + tipos de cambio argentinos | Sí |
-| `GET` | `/api/v1/news?q=...` | Noticias normalizadas y deduplicadas desde Google News RSS, GDELT DOC 2.0 y The Guardian (opcional con `GUARDIAN_API_KEY`) | Sí |
-| `GET` | `/api/v1/news/portfolio` | Noticias relacionadas a los activos que holdea el usuario (`MARKET` y `MANUAL`), ordenadas de más reciente a más antigua | Sí |
+| `GET` | `/api/v1/news?q=...` | Noticias normalizadas (default `google_news`; ampliar con `providers=all` o lista: `google_news_ar`, `yahoo_finance`, `gdelt`, `guardian`, `finnhub`, `marketaux`, `alphavantage`, `gnews`, `alpaca`) | Sí |
+| `GET` | `/api/v1/news/portfolio` | Noticias relacionadas a los activos que holdea el usuario (`MARKET` y `MANUAL`), default `google_news` y ampliable con `providers=all` o subconjunto | Sí |
 | `GET` | `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` | Descubrimiento OAuth 2.0 Protected Resource Metadata (RFC 9728) para clientes MCP | No |
 | `POST` | `/mcp` | Servidor MCP (Streamable HTTP *Stateless*, spec `2026-07-28` + compatibilidad `2025-*`) | Sí |
 

@@ -115,7 +115,7 @@ func TestNewsEndpoints_EndToEndWithMongo(t *testing.T) {
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	}
 
-	// Portfolio news picks up both holdings (Bitcoin valued at $18,000 first, Mercado Libre $4,000 second)
+	// Portfolio news defaults to google_news (2 articles: 1 per holding)
 	rec := call("GET", "/api/v1/news/portfolio?limit=10&maxAssets=5", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var resp dto.NewsResponse
@@ -123,13 +123,21 @@ func TestNewsEndpoints_EndToEndWithMongo(t *testing.T) {
 	require.Len(t, resp.Queries, 2)
 	assert.Equal(t, "Bitcoin", resp.Queries[0].Query)
 	assert.Equal(t, "Mercado Libre", resp.Queries[1].Query)
+	require.Len(t, resp.Articles, 2)
+	assert.Equal(t, "google_news", resp.Articles[0].Provider)
+	require.Len(t, resp.Providers, 1)
+
+	// Passing providers=all expands to both google_news and guardian
+	rec = call("GET", "/api/v1/news/portfolio?limit=10&maxAssets=5&providers=all", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Len(t, resp.Articles, 4)
 	assert.Equal(t, "guardian", resp.Articles[0].Provider)
 	assert.NotNil(t, resp.Articles[0].UpdatedAt)
 	assert.NotNil(t, resp.Articles[0].ContentPreview)
 
-	// Direct search endpoint
-	rec = call("GET", "/api/v1/news?q=YPF&limit=5", nil)
+	// Direct search endpoint with providers=all
+	rec = call("GET", "/api/v1/news?q=YPF&limit=5&providers=all", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var searchResp dto.NewsResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &searchResp))
@@ -151,13 +159,14 @@ func TestNewsEndpoints_EndToEndWithMongo(t *testing.T) {
 	defer session.Close()
 
 	assert.Contains(t, session.InitializeResult().Instructions, "News (on-demand only)")
+	assert.Contains(t, session.InitializeResult().Instructions, "google_news")
 	toolsRes, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	assert.Len(t, toolsRes.Tools, 29) // 24 core + 3 market + 2 news
 
 	mcpPortRes, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
 		Name:      "get_portfolio_news",
-		Arguments: map[string]any{"limit": 10, "maxAssets": 5},
+		Arguments: map[string]any{"limit": 10, "maxAssets": 5, "providers": []string{"all"}},
 	})
 	require.NoError(t, err)
 	assert.False(t, mcpPortRes.IsError)

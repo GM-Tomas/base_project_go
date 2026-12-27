@@ -10,8 +10,9 @@ import (
 
 // NewsFetchRequest describes a single search request sent to an upstream news provider.
 type NewsFetchRequest struct {
-	Query string
-	Limit int
+	Query         string
+	InstrumentKey string // optional KIND:TICKER (e.g. CEDEAR:AAPL, CRYPTO:BTC) for ticker-based providers
+	Limit         int
 }
 
 // NewsProvider fetches normalized news articles from a single free news source.

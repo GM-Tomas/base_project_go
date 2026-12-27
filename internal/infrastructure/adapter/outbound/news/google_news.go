@@ -21,12 +21,38 @@ const (
 
 // GoogleNewsClient consumes Google News RSS search feeds without requiring an API key.
 type GoogleNewsClient struct {
-	baseURL string
-	client  *http.Client
-	clock   func() time.Time
+	providerName model.NewsProvider
+	baseURL      string
+	extraParams  map[string]string
+	localizeAR   bool
+	client       *http.Client
+	clock        func() time.Time
 }
 
 func NewGoogleNewsClient(client *http.Client, baseURL string, clock func() time.Time) *GoogleNewsClient {
+	return newGoogleNewsClient(model.NewsProviderGoogleNews, client, baseURL, nil, false, clock)
+}
+
+// NewGoogleNewsARClient queries Google News RSS using the Argentine Spanish edition (hl=es-419, gl=AR).
+func NewGoogleNewsARClient(client *http.Client, baseURL string, clock func() time.Time) *GoogleNewsClient {
+	return newGoogleNewsClient(
+		model.NewsProviderGoogleNewsAR,
+		client,
+		baseURL,
+		map[string]string{"hl": "es-419", "gl": "AR", "ceid": "AR:es-419"},
+		true,
+		clock,
+	)
+}
+
+func newGoogleNewsClient(
+	name model.NewsProvider,
+	client *http.Client,
+	baseURL string,
+	extraParams map[string]string,
+	localizeAR bool,
+	clock func() time.Time,
+) *GoogleNewsClient {
 	if client == nil {
 		client = defaultHTTPClient()
 	}
@@ -37,16 +63,19 @@ func NewGoogleNewsClient(client *http.Client, baseURL string, clock func() time.
 		clock = func() time.Time { return time.Now().UTC() }
 	}
 	return &GoogleNewsClient{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		client:  client,
-		clock:   clock,
+		providerName: name,
+		baseURL:      strings.TrimRight(baseURL, "/"),
+		extraParams:  extraParams,
+		localizeAR:   localizeAR,
+		client:       client,
+		clock:        clock,
 	}
 }
 
 var _ outbound.NewsProvider = (*GoogleNewsClient)(nil)
 
 func (c *GoogleNewsClient) Name() model.NewsProvider {
-	return model.NewsProviderGoogleNews
+	return c.providerName
 }
 
 func (c *GoogleNewsClient) Enabled() bool {
@@ -74,6 +103,9 @@ type googleRSSSource struct {
 
 func (c *GoogleNewsClient) FetchNews(ctx context.Context, req outbound.NewsFetchRequest) ([]model.NewsArticle, error) {
 	query := strings.TrimSpace(req.Query)
+	if c.localizeAR {
+		query = argentineSpanishQuery(req)
+	}
 	if query == "" {
 		return nil, nil
 	}
@@ -84,10 +116,13 @@ func (c *GoogleNewsClient) FetchNews(ctx context.Context, req outbound.NewsFetch
 
 	params := url.Values{}
 	params.Set("q", query)
+	for k, v := range c.extraParams {
+		params.Set(k, v)
+	}
 	endpoint := c.baseURL + "?" + params.Encode()
 
 	now := c.clock().UTC()
-	body, err := doGet(ctx, c.client, model.NewsProviderGoogleNews, endpoint, "", now)
+	body, err := doGet(ctx, c.client, c.providerName, endpoint, "", now)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +130,7 @@ func (c *GoogleNewsClient) FetchNews(ctx context.Context, req outbound.NewsFetch
 	var feed googleRSSFeed
 	if err := xml.Unmarshal(body, &feed); err != nil {
 		return nil, &ProviderError{
-			Provider: model.NewsProviderGoogleNews,
+			Provider: c.providerName,
 			Message:  "failed to decode RSS XML feed",
 			Err:      err,
 		}
@@ -131,7 +166,7 @@ func (c *GoogleNewsClient) FetchNews(ctx context.Context, req outbound.NewsFetch
 			URL:            link,
 			PublishedAt:    pubAt,
 			UpdatedAt:      nil,
-			Provider:       model.NewsProviderGoogleNews,
+			Provider:       c.providerName,
 			ContentPreview: preview,
 		})
 	}
@@ -144,6 +179,35 @@ func (c *GoogleNewsClient) FetchNews(ctx context.Context, req outbound.NewsFetch
 		articles = articles[:limit]
 	}
 	return articles, nil
+}
+
+// argentineSpanishQuery maps English fallback queries from ARG fixed-income/FX holdings to natural Spanish queries.
+func argentineSpanishQuery(req outbound.NewsFetchRequest) string {
+	if rawKey := strings.TrimSpace(req.InstrumentKey); rawKey != "" {
+		if key, err := model.ParseInstrumentKey(rawKey); err == nil {
+			switch key.Kind {
+			case model.AssetKindArgBond:
+				return "bonos argentinos"
+			case model.AssetKindArgON:
+				return "obligaciones negociables Argentina"
+			case model.AssetKindArgNote:
+				return "LECAP Argentina"
+			case model.AssetKindFX:
+				if strings.EqualFold(key.Symbol, "ARS") {
+					return "dólar peso argentino"
+				}
+			}
+		}
+	}
+	q := strings.TrimSpace(req.Query)
+	switch strings.ToLower(q) {
+	case "argentina sovereign bonds":
+		return "bonos argentinos"
+	case "argentine peso":
+		return "dólar peso argentino"
+	default:
+		return q
+	}
 }
 
 // isPlaceholderTitle drops synthetic upstream placeholder tokens such as "META_TITLE_QUOTE".

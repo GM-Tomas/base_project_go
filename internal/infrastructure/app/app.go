@@ -94,7 +94,13 @@ func BuildAppWithProviders(
 
 	if newsProviders == nil {
 		newsProviders = news.NewDefaultProviders(news.DefaultConfig{
-			GuardianAPIKey: cfg.GuardianAPIKey,
+			GuardianAPIKey:     cfg.GuardianAPIKey,
+			FinnhubAPIKey:      cfg.FinnhubAPIKey,
+			MarketauxAPIKey:    cfg.MarketauxAPIKey,
+			AlphaVantageAPIKey: cfg.AlphaVantageAPIKey,
+			GNewsAPIKey:        cfg.GNewsAPIKey,
+			AlpacaAPIKey:       cfg.AlpacaAPIKey,
+			AlpacaAPISecret:    cfg.AlpacaAPISecret,
 		})
 	}
 	newsService := appService.NewNewsService(newsProviders, holdingRepo, marketService, appService.RealClock)

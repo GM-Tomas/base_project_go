@@ -205,17 +205,31 @@ func resolveNewsLimit(raw int) (int, error) {
 }
 
 func (s *NewsService) selectProviders(requested []model.NewsProvider) ([]outbound.NewsProvider, error) {
-	if len(requested) == 0 {
-		return s.providers, nil
-	}
-	seen := make(map[model.NewsProvider]bool, len(requested))
 	byName := make(map[model.NewsProvider]outbound.NewsProvider, len(s.providers))
 	for _, p := range s.providers {
 		byName[p.Name()] = p
 	}
+	if len(requested) == 0 {
+		out := make([]outbound.NewsProvider, 0, len(model.DefaultNewsProviders))
+		for _, def := range model.DefaultNewsProviders {
+			if p, ok := byName[def]; ok {
+				out = append(out, p)
+			}
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+		return s.providers, nil
+	}
+
+	seen := make(map[model.NewsProvider]bool, len(requested))
 	out := make([]outbound.NewsProvider, 0, len(requested))
 	for _, raw := range requested {
-		parsed, err := model.ParseNewsProvider(string(raw))
+		trimmed := strings.ToLower(strings.TrimSpace(string(raw)))
+		if model.NewsProvider(trimmed) == model.NewsProviderAll {
+			return s.providers, nil
+		}
+		parsed, err := model.ParseNewsProvider(trimmed)
 		if err != nil {
 			return nil, appErrors.NewValidationErrors([]appErrors.ValidationError{
 				{Field: "providers", Message: err.Error()},
@@ -398,10 +412,6 @@ func (s *NewsService) fanOut(
 	}
 
 	outcomes := make([]providerOutcome, len(providers))
-	rawQueries := make([]string, len(queries))
-	for i, q := range queries {
-		rawQueries[i] = q.Query
-	}
 
 	var wg sync.WaitGroup
 	for i, p := range providers {
@@ -441,7 +451,7 @@ func (s *NewsService) fanOut(
 				return
 			}
 
-			articles, status := s.fetchFromProvider(ctx, prov, rawQueries, limit)
+			articles, status := s.fetchFromProvider(ctx, prov, queries, limit)
 			outcomes[idx] = providerOutcome{articles: articles, status: status}
 		}(i, p)
 	}
@@ -470,16 +480,20 @@ func (s *NewsService) fanOut(
 func (s *NewsService) fetchFromProvider(
 	ctx context.Context,
 	prov outbound.NewsProvider,
-	rawQueries []string,
+	assetQueries []model.AssetNewsQuery,
 	limit int,
 ) ([]model.NewsArticle, model.NewsProviderStatus) {
 	status := model.NewsProviderStatus{Provider: prov.Name()}
 
 	// Providers with strict rate limits (e.g., GDELT) receive one combined OR query for portfolio requests.
-	if len(rawQueries) > 1 {
+	if len(assetQueries) > 1 {
 		if combiner, ok := prov.(outbound.CombinedQueryProvider); ok {
+			rawQueries := make([]string, len(assetQueries))
+			for i, aq := range assetQueries {
+				rawQueries[i] = aq.Query
+			}
 			if combined := strings.TrimSpace(combiner.CombineQueries(rawQueries)); combined != "" {
-				rawQueries = []string{combined}
+				assetQueries = []model.AssetNewsQuery{{Query: combined}}
 			}
 		}
 	}
@@ -487,10 +501,11 @@ func (s *NewsService) fetchFromProvider(
 	pCtx, cancel := context.WithTimeout(ctx, s.providerTimeout)
 	defer cancel()
 
-	if len(rawQueries) == 1 {
+	if len(assetQueries) == 1 {
 		articles, err := prov.FetchNews(pCtx, outbound.NewsFetchRequest{
-			Query: rawQueries[0],
-			Limit: limit,
+			Query:         assetQueries[0].Query,
+			InstrumentKey: assetQueries[0].InstrumentKey,
+			Limit:         limit,
 		})
 		if err != nil {
 			if retryAfter, limited := outbound.RateLimitInfo(err); limited {
@@ -508,7 +523,7 @@ func (s *NewsService) fetchFromProvider(
 	}
 
 	// Per-asset queries run with bounded concurrency so every holding gets representation without bursting.
-	perQueryLimit := max(5, (limit+len(rawQueries)-1)/len(rawQueries)*2)
+	perQueryLimit := max(5, (limit+len(assetQueries)-1)/len(assetQueries)*2)
 	if perQueryLimit > limit {
 		perQueryLimit = limit
 	}
@@ -517,12 +532,12 @@ func (s *NewsService) fetchFromProvider(
 		articles []model.NewsArticle
 		err      error
 	}
-	results := make([]queryRes, len(rawQueries))
+	results := make([]queryRes, len(assetQueries))
 	sem := make(chan struct{}, maxPortfolioQueryConcurrency)
 	var wg sync.WaitGroup
-	for i, q := range rawQueries {
+	for i, aq := range assetQueries {
 		wg.Add(1)
-		go func(idx int, query string) {
+		go func(idx int, q model.AssetNewsQuery) {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -532,11 +547,12 @@ func (s *NewsService) fetchFromProvider(
 				return
 			}
 			arts, err := prov.FetchNews(pCtx, outbound.NewsFetchRequest{
-				Query: query,
-				Limit: perQueryLimit,
+				Query:         q.Query,
+				InstrumentKey: q.InstrumentKey,
+				Limit:         perQueryLimit,
 			})
 			results[idx] = queryRes{articles: arts, err: err}
-		}(i, q)
+		}(i, aq)
 	}
 	wg.Wait()
 

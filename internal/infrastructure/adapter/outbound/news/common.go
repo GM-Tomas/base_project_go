@@ -27,19 +27,33 @@ func defaultHTTPClient() *http.Client {
 }
 
 // DefaultConfig holds optional credentials and overrides when constructing the default news providers.
+// Google News RSS, Google News AR RSS, Yahoo Finance RSS, and GDELT require no API keys.
 type DefaultConfig struct {
-	GuardianAPIKey string
-	HTTPClient     *http.Client
-	Clock          func() time.Time
+	GuardianAPIKey     string
+	FinnhubAPIKey      string
+	MarketauxAPIKey    string
+	AlphaVantageAPIKey string
+	GNewsAPIKey        string
+	AlpacaAPIKey       string
+	AlpacaAPISecret    string
+	HTTPClient         *http.Client
+	Clock              func() time.Time
 }
 
-// NewDefaultProviders builds all three free news providers: Google News RSS, GDELT DOC 2.0,
-// and The Guardian Open Platform (auto-disabled when GuardianAPIKey is empty).
+// NewDefaultProviders registers every supported free news source (optional key-based providers auto-disable
+// when their environment variable is empty).
 func NewDefaultProviders(cfg DefaultConfig) []outbound.NewsProvider {
 	return []outbound.NewsProvider{
 		NewGoogleNewsClient(cfg.HTTPClient, "", cfg.Clock),
+		NewGoogleNewsARClient(cfg.HTTPClient, "", cfg.Clock),
+		NewYahooFinanceClient(cfg.HTTPClient, "", cfg.Clock),
 		NewGDELTClient(cfg.HTTPClient, "", cfg.Clock),
 		NewGuardianClient(cfg.HTTPClient, "", cfg.GuardianAPIKey, cfg.Clock),
+		NewFinnhubClient(cfg.HTTPClient, "", cfg.FinnhubAPIKey, cfg.Clock),
+		NewMarketauxClient(cfg.HTTPClient, "", cfg.MarketauxAPIKey, cfg.Clock),
+		NewAlphaVantageClient(cfg.HTTPClient, "", cfg.AlphaVantageAPIKey, cfg.Clock),
+		NewGNewsClient(cfg.HTTPClient, "", cfg.GNewsAPIKey, cfg.Clock),
+		NewAlpacaNewsClient(cfg.HTTPClient, "", cfg.AlpacaAPIKey, cfg.AlpacaAPISecret, cfg.Clock),
 	}
 }
 
@@ -92,9 +106,11 @@ func RetryAfterDuration(err error) time.Duration {
 	return 0
 }
 
-func sanitizeErrorMessage(msg, secret string) string {
-	if secret != "" {
-		msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
+func sanitizeErrorMessage(msg string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
+		}
 	}
 	return strings.TrimSpace(msg)
 }
@@ -116,20 +132,35 @@ func parseRetryAfter(header string, now time.Time) time.Duration {
 }
 
 func doGet(ctx context.Context, client *http.Client, provider model.NewsProvider, rawURL, secret string, now time.Time) ([]byte, error) {
+	return doGetWithHeaders(ctx, client, provider, rawURL, nil, now, secret)
+}
+
+func doGetWithHeaders(
+	ctx context.Context,
+	client *http.Client,
+	provider model.NewsProvider,
+	rawURL string,
+	headers map[string]string,
+	now time.Time,
+	secrets ...string,
+) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, &ProviderError{
 			Provider: provider,
-			Message:  sanitizeErrorMessage(err.Error(), secret),
+			Message:  sanitizeErrorMessage(err.Error(), secrets...),
 		}
 	}
 	req.Header.Set("User-Agent", defaultUserAgent)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, &ProviderError{
 			Provider: provider,
-			Message:  sanitizeErrorMessage(err.Error(), secret),
+			Message:  sanitizeErrorMessage(err.Error(), secrets...),
 			Err:      err,
 		}
 	}
@@ -161,7 +192,7 @@ func doGet(ctx context.Context, client *http.Client, provider model.NewsProvider
 	if err != nil {
 		return nil, &ProviderError{
 			Provider: provider,
-			Message:  sanitizeErrorMessage(err.Error(), secret),
+			Message:  sanitizeErrorMessage(err.Error(), secrets...),
 			Err:      err,
 		}
 	}
