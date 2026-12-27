@@ -27,7 +27,7 @@ func TestDefaultProviders_LiveSmoke(t *testing.T) {
 	gdelt := NewGDELTClient(nil, "", nil)
 	guardian := NewGuardianClient(nil, "", os.Getenv("GUARDIAN_API_KEY"), nil)
 
-	for _, q := range []string{"Bitcoin", "Apple stock", "YPF", "obligaciones negociables Argentina", `"bonos argentinos" OR AE38`, "Argentine peso"} {
+	for _, q := range []string{"Bitcoin", "Apple stock", "YPF", "obligaciones negociables Argentina", "Argentina sovereign bonds", "LECAP Argentina", "Argentine peso"} {
 		t.Run("google_news/"+q, func(t *testing.T) {
 			items, err := google.FetchNews(ctx, outbound.NewsFetchRequest{Query: q, Limit: 5})
 			require.NoError(t, err)

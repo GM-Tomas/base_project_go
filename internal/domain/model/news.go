@@ -541,11 +541,11 @@ func deriveHoldingQuery(h Holding) AssetNewsQuery {
 			}
 		case AssetKindArgBond:
 			if isShortCode(query) {
-				query = `"bonos argentinos" OR ` + sym
+				query = "Argentina sovereign bonds"
 			}
 		case AssetKindArgNote:
 			if isShortCode(query) {
-				query = "LECAP OR letras Argentina"
+				query = "LECAP Argentina"
 			}
 		case AssetKindStock, AssetKindCEDEAR:
 			if isShortCode(query) {
