@@ -28,7 +28,7 @@ type GetPortfolioNewsInput struct {
 func registerNewsTools(server *sdkmcp.Server, deps Dependencies) {
 	sdkmcp.AddTool(server, &sdkmcp.Tool{
 		Name:        "search_news",
-		Description: "Search recent free news articles for a query across Google News RSS, GDELT DOC 2.0, and optionally The Guardian.",
+		Description: "Use ONLY when the user explicitly asks for news or recent developments about a specific asset, ticker, or topic. Aggregates free sources (Google News RSS, GDELT DOC 2.0, and optionally The Guardian), deduplicates, and returns newest-first normalized JSON with per-provider status.",
 		Annotations: readOnlyTool("Search Asset News"),
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in SearchNewsInput) (*sdkmcp.CallToolResult, dto.NewsResponse, error) {
 		if _, err := requireUser(ctx); err != nil {
@@ -49,7 +49,7 @@ func registerNewsTools(server *sdkmcp.Server, deps Dependencies) {
 
 	sdkmcp.AddTool(server, &sdkmcp.Tool{
 		Name:        "get_portfolio_news",
-		Description: "Get recent normalized news related to the holdings in the authenticated user's portfolio (both MARKET and MANUAL holdings).",
+		Description: "Use ONLY when the user explicitly asks for news related to their portfolio or held assets. Automatically derives search queries from the user's top MARKET and MANUAL holdings by USD value, aggregates free sources (Google News RSS, GDELT DOC 2.0, and optionally The Guardian), deduplicates, and returns newest-first normalized JSON.",
 		Annotations: readOnlyTool("Get Portfolio News"),
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in GetPortfolioNewsInput) (*sdkmcp.CallToolResult, dto.NewsResponse, error) {
 		userId, err := requireUser(ctx)

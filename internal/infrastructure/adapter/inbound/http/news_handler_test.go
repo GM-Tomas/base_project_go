@@ -131,7 +131,7 @@ func TestNewsHandler_SearchAndPortfolio(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	pResp := decode[dto.NewsResponse](t, rec)
 	require.Len(t, pResp.Queries, 1)
-	assert.Equal(t, "Apple", pResp.Queries[0].Query)
+	assert.Equal(t, "Apple stock", pResp.Queries[0].Query)
 	assert.Equal(t, "CEDEAR:AAPL", pResp.Queries[0].InstrumentKey)
 	require.Len(t, pResp.Articles, 2)
 }

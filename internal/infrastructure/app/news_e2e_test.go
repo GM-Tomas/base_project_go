@@ -14,6 +14,7 @@ import (
 	"github.com/GM-Tomas/base_project_go/internal/domain/port/outbound"
 	"github.com/GM-Tomas/base_project_go/internal/infrastructure/app"
 	"github.com/google/uuid"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,4 +136,32 @@ func TestNewsEndpoints_EndToEndWithMongo(t *testing.T) {
 	require.Len(t, searchResp.Articles, 2)
 	assert.Nil(t, searchResp.Articles[1].UpdatedAt)
 	assert.Nil(t, searchResp.Articles[1].ContentPreview)
+
+	// End-to-end MCP client over /mcp: verify on-demand news instructions + tool catalog + live execution
+	ts := httptest.NewServer(a.Handler)
+	defer ts.Close()
+	ctx := context.Background()
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "news-test-agent", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, &sdkmcp.StreamableClientTransport{
+		Endpoint:             ts.URL + "/mcp",
+		DisableStandaloneSSE: true,
+		HTTPClient:           ts.Client(),
+	}, nil)
+	require.NoError(t, err)
+	defer session.Close()
+
+	assert.Contains(t, session.InitializeResult().Instructions, "News (on-demand only)")
+	toolsRes, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	assert.Len(t, toolsRes.Tools, 29) // 24 core + 3 market + 2 news
+
+	mcpPortRes, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "get_portfolio_news",
+		Arguments: map[string]any{"limit": 10, "maxAssets": 5},
+	})
+	require.NoError(t, err)
+	assert.False(t, mcpPortRes.IsError)
+	structured := mcpPortRes.StructuredContent.(map[string]any)
+	assert.Len(t, structured["articles"].([]any), 4)
+	assert.Len(t, structured["queries"].([]any), 2)
 }

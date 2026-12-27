@@ -85,6 +85,18 @@ func TestMCPNewsTools(t *testing.T) {
 	toolsRes, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	assert.Len(t, toolsRes.Tools, 26) // 24 core + 2 news tools (Market omitted here)
+	byName := make(map[string]*sdkmcp.Tool, len(toolsRes.Tools))
+	for _, tl := range toolsRes.Tools {
+		byName[tl.Name] = tl
+	}
+	for _, name := range []string{"search_news", "get_portfolio_news"} {
+		tl := byName[name]
+		require.NotNil(t, tl, name)
+		assert.True(t, tl.Annotations.ReadOnlyHint, name)
+		assert.NotNil(t, tl.InputSchema, name)
+		assert.NotNil(t, tl.OutputSchema, name)
+		assert.Contains(t, tl.Description, "ONLY when the user explicitly asks", name)
+	}
 
 	searchRes, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
 		Name:      "search_news",

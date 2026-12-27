@@ -20,6 +20,12 @@ func TestGoogleNewsClient_FetchNews(t *testing.T) {
 	rss := `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel>
   <item>
+    <title>META_TITLE_QUOTE - Yahoo Finance</title>
+    <link>https://example.com/placeholder</link>
+    <pubDate>Sat, 26 Dec 2026 23:55:00 GMT</pubDate>
+    <source url="https://finance.yahoo.com">Yahoo Finance</source>
+  </item>
+  <item>
     <title>Bitcoin rallies past 100k - CoinDesk</title>
     <link>https://news.google.com/rss/articles/btc1?oc=5</link>
     <pubDate>Sat, 26 Dec 2026 23:30:00 GMT</pubDate>
@@ -51,20 +57,27 @@ func TestGoogleNewsClient_FetchNews(t *testing.T) {
 
 	items, err := client.FetchNews(context.Background(), outbound.NewsFetchRequest{Query: "Bitcoin", Limit: 10})
 	require.NoError(t, err)
-	require.Len(t, items, 2)
+	require.Len(t, items, 2) // empty title + META_TITLE_QUOTE dropped
 
-	assert.Equal(t, "Bitcoin rallies past 100k", items[0].Title)
-	assert.Equal(t, "CoinDesk", items[0].SourceName)
-	assert.Equal(t, "https://news.google.com/rss/articles/btc1?oc=5", items[0].URL)
-	assert.Equal(t, time.Date(2026, 12, 26, 23, 30, 0, 0, time.UTC), items[0].PublishedAt)
-	assert.Nil(t, items[0].UpdatedAt)
-	assert.Equal(t, model.NewsProviderGoogleNews, items[0].Provider)
-	assert.Nil(t, items[0].ContentPreview) // boilerplate duplicate description suppressed
+	// Sorted newest-first: fallback now (Dec 27 01:00) before CoinDesk (Dec 26 23:30)
+	assert.Equal(t, "Google News", items[0].SourceName)
+	assert.Equal(t, now, items[0].PublishedAt)
+	require.NotNil(t, items[0].ContentPreview)
+	assert.Equal(t, "Validators see & improved yield after protocol upgrade.", *items[0].ContentPreview)
 
-	assert.Equal(t, "Google News", items[1].SourceName)
-	assert.Equal(t, now, items[1].PublishedAt)
-	require.NotNil(t, items[1].ContentPreview)
-	assert.Equal(t, "Validators see & improved yield after protocol upgrade.", *items[1].ContentPreview)
+	assert.Equal(t, "Bitcoin rallies past 100k", items[1].Title)
+	assert.Equal(t, "CoinDesk", items[1].SourceName)
+	assert.Equal(t, "https://news.google.com/rss/articles/btc1?oc=5", items[1].URL)
+	assert.Equal(t, time.Date(2026, 12, 26, 23, 30, 0, 0, time.UTC), items[1].PublishedAt)
+	assert.Nil(t, items[1].UpdatedAt)
+	assert.Equal(t, model.NewsProviderGoogleNews, items[1].Provider)
+	assert.Nil(t, items[1].ContentPreview) // boilerplate duplicate description suppressed
+
+	// Verify limit is applied AFTER newest-first sorting
+	topOne, err := client.FetchNews(context.Background(), outbound.NewsFetchRequest{Query: "Bitcoin", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, topOne, 1)
+	assert.Equal(t, now, topOne[0].PublishedAt)
 }
 
 func TestGoogleNewsClient_ErrorsAndTimeout(t *testing.T) {
@@ -134,6 +147,7 @@ func TestGDELTClient_FetchNewsAndRateLimit(t *testing.T) {
 	assert.Equal(t, model.NewsProviderGDELT, client.Name())
 	assert.True(t, client.Enabled())
 	assert.Equal(t, `(Bitcoin OR "Argentine peso")`, client.CombineQueries([]string{"Bitcoin", ` "Argentine (peso)" `}))
+	assert.Equal(t, `(Bitcoin OR "bonos argentinos" OR AE38)`, client.CombineQueries([]string{"Bitcoin", "bonos argentinos OR AE38", "ae38"}))
 	assert.Equal(t, "Bitcoin", client.CombineQueries([]string{"Bitcoin"}))
 
 	items, err := client.FetchNews(context.Background(), outbound.NewsFetchRequest{Query: "Bitcoin", Limit: 25})

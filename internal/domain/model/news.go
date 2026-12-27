@@ -404,53 +404,54 @@ func DeduplicateAndSortNews(articles []NewsArticle, threshold float64) []NewsArt
 	return out
 }
 
-// commonNewsTerms expands common tickers/symbols so free news APIs match financial headlines reliably.
+// commonNewsTerms expands common tickers/symbols with light financial context so free news APIs
+// match market headlines reliably instead of homonyms (e.g. "Apple" fruit/people or "OP" slang).
 var commonNewsTerms = map[string]string{
 	// Crypto
 	"BTC":   "Bitcoin",
 	"ETH":   "Ethereum",
 	"SOL":   "Solana",
-	"BNB":   "BNB",
+	"BNB":   "BNB crypto",
 	"XRP":   "XRP",
 	"ADA":   "Cardano",
 	"DOGE":  "Dogecoin",
-	"AVAX":  "Avalanche",
-	"DOT":   "Polkadot",
-	"LINK":  "Chainlink",
-	"MATIC": "Polygon",
-	"POL":   "Polygon",
+	"AVAX":  "Avalanche crypto",
+	"DOT":   "Polkadot crypto",
+	"LINK":  "Chainlink crypto",
+	"MATIC": "Polygon crypto",
+	"POL":   "Polygon crypto",
 	"LTC":   "Litecoin",
 	"BCH":   "Bitcoin Cash",
 	"UNI":   "Uniswap",
-	"ATOM":  "Cosmos",
-	"NEAR":  "NEAR Protocol",
-	"ARB":   "Arbitrum",
-	"OP":    "Optimism",
-	"SUI":   "Sui",
-	"APT":   "Aptos",
-	"TRX":   "Tron",
+	"ATOM":  "Cosmos crypto",
+	"NEAR":  "NEAR Protocol crypto",
+	"ARB":   "Arbitrum crypto",
+	"OP":    "Optimism crypto",
+	"SUI":   "Sui crypto",
+	"APT":   "Aptos crypto",
+	"TRX":   "Tron crypto",
 	"TON":   "Toncoin",
 	"HYPE":  "Hyperliquid",
 	"XMR":   "Monero",
-	"AAVE":  "Aave",
-	"USDT":  "Tether",
-	"USDC":  "USDC",
-	"DAI":   "DAI",
+	"AAVE":  "Aave crypto",
+	"USDT":  "Tether USDT",
+	"USDC":  "USDC stablecoin",
+	"DAI":   "DAI stablecoin",
 	// US / global stocks & ETFs
-	"AAPL":   "Apple",
-	"MSFT":   "Microsoft",
-	"NVDA":   "NVIDIA",
-	"GOOGL":  "Google",
-	"GOOG":   "Google",
-	"AMZN":   "Amazon",
-	"META":   "Meta",
-	"TSLA":   "Tesla",
-	"AMD":    "AMD",
-	"INTC":   "Intel",
-	"NFLX":   "Netflix",
-	"DIS":    "Disney",
-	"KO":     "Coca-Cola",
-	"JPM":    "JPMorgan",
+	"AAPL":   "Apple stock",
+	"MSFT":   "Microsoft stock",
+	"NVDA":   "NVIDIA stock",
+	"GOOGL":  "Alphabet stock",
+	"GOOG":   "Alphabet stock",
+	"AMZN":   "Amazon stock",
+	"META":   "Meta stock",
+	"TSLA":   "Tesla stock",
+	"AMD":    "AMD stock",
+	"INTC":   "Intel stock",
+	"NFLX":   "Netflix stock",
+	"DIS":    "Disney stock",
+	"KO":     "Coca-Cola stock",
+	"JPM":    "JPMorgan stock",
 	"BRK.B":  "Berkshire Hathaway",
 	"MELI":   "MercadoLibre",
 	"SPY":    "S&P 500",
@@ -531,9 +532,25 @@ func deriveHoldingQuery(h Holding) AssetNewsQuery {
 		if len([]rune(query)) < 2 {
 			query = sym
 		}
-		if (key.Kind == AssetKindArgBond || key.Kind == AssetKindArgNote || key.Kind == AssetKindArgON) &&
-			isShortCode(query) {
-			query = query + " Argentina"
+		switch key.Kind {
+		case AssetKindArgON:
+			if isShortCode(query) {
+				query = "obligaciones negociables Argentina"
+			} else {
+				query = query + " Argentina"
+			}
+		case AssetKindArgBond:
+			if isShortCode(query) {
+				query = `"bonos argentinos" OR ` + sym
+			}
+		case AssetKindArgNote:
+			if isShortCode(query) {
+				query = "LECAP OR letras Argentina"
+			}
+		case AssetKindStock, AssetKindCEDEAR:
+			if isShortCode(query) {
+				query = query + " stock"
+			}
 		}
 		out.Query = query
 		return out

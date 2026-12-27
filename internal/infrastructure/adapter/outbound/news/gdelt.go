@@ -60,15 +60,23 @@ func (c *GDELTClient) Enabled() bool {
 // consume only one upstream request instead of triggering GDELT's strict per-IP rate limit (HTTP 429).
 func (c *GDELTClient) CombineQueries(queries []string) string {
 	terms := make([]string, 0, len(queries))
+	seen := make(map[string]bool, len(queries))
 	for _, raw := range queries {
-		cleaned := sanitizeGDELTTerm(raw)
-		if cleaned == "" {
-			continue
-		}
-		if strings.Contains(cleaned, " ") {
-			terms = append(terms, `"`+cleaned+`"`)
-		} else {
-			terms = append(terms, cleaned)
+		for _, part := range strings.Split(raw, " OR ") {
+			cleaned := sanitizeGDELTTerm(part)
+			if cleaned == "" {
+				continue
+			}
+			key := strings.ToLower(cleaned)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if strings.Contains(cleaned, " ") {
+				terms = append(terms, `"`+cleaned+`"`)
+			} else {
+				terms = append(terms, cleaned)
+			}
 		}
 	}
 	switch len(terms) {

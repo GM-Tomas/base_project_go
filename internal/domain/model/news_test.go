@@ -167,24 +167,32 @@ func TestBuildPortfolioNewsQueries_MarketAndManual(t *testing.T) {
 	qtyAAPL := decimal.RequireFromString("10")
 	bondInst := &model.Instrument{Kind: model.AssetKindArgBond, Symbol: "AE38", QuoteCurrency: model.CurrencyUSD, PricingUnit: 100}
 	qtyBond := decimal.RequireFromString("1000")
+	onInst := &model.Instrument{Kind: model.AssetKindArgON, Symbol: "AEC3D", QuoteCurrency: model.CurrencyUSD, PricingUnit: 100}
+	qtyON := decimal.RequireFromString("500")
+	noteInst := &model.Instrument{Kind: model.AssetKindArgNote, Symbol: "S31E5", QuoteCurrency: model.CurrencyARS, PricingUnit: 100}
 
 	holdings := []model.Holding{
 		{Id: model.NewHoldingId(), UserId: uid, Name: "Bitcoin Ledger", Value: model.MustMoneyFromFloat(5000), PricingMode: model.PricingModeMarket, Quantity: &qtyBTC, Instrument: btcInst, CreatedAt: now},
 		{Id: model.NewHoldingId(), UserId: uid, Name: "Bitcoin Binance", Value: model.MustMoneyFromFloat(3000), PricingMode: model.PricingModeMarket, Quantity: &qtyBTC, Instrument: btcInst, CreatedAt: now}, // duplicate query
 		{Id: model.NewHoldingId(), UserId: uid, Name: "Apple CEDEAR", Value: model.MustMoneyFromFloat(2000), PricingMode: model.PricingModeMarket, Quantity: &qtyAAPL, Instrument: aaplInst, CreatedAt: now},
-		{Id: model.NewHoldingId(), UserId: uid, Name: "ON AE38", Value: model.MustMoneyFromFloat(1500), PricingMode: model.PricingModeMarket, Quantity: &qtyBond, Instrument: bondInst, CreatedAt: now},
+		{Id: model.NewHoldingId(), UserId: uid, Name: "Bono AE38", Value: model.MustMoneyFromFloat(1500), PricingMode: model.PricingModeMarket, Quantity: &qtyBond, Instrument: bondInst, CreatedAt: now},
+		{Id: model.NewHoldingId(), UserId: uid, Name: "ON AEC3D", Value: model.MustMoneyFromFloat(1300), PricingMode: model.PricingModeMarket, Quantity: &qtyON, Instrument: onInst, CreatedAt: now},
+		{Id: model.NewHoldingId(), UserId: uid, Name: "Letra S31E5", Value: model.MustMoneyFromFloat(1250), PricingMode: model.PricingModeMarket, Quantity: &qtyON, Instrument: noteInst, CreatedAt: now},
 		{Id: model.NewHoldingId(), UserId: uid, Name: "Mercado Libre", Value: model.MustMoneyFromFloat(1200), PricingMode: model.PricingModeManual, CreatedAt: now},
-		{Id: model.NewHoldingId(), UserId: uid, Name: "YPF CEDEAR", Value: model.MustMoneyFromFloat(500), PricingMode: model.PricingModeManual, CreatedAt: now},
 	}
 
-	queries := model.BuildPortfolioNewsQueries(holdings, 4)
-	require.Len(t, queries, 4)
+	queries := model.BuildPortfolioNewsQueries(holdings, 6)
+	require.Len(t, queries, 6)
 	assert.Equal(t, "Bitcoin", queries[0].Query)
 	assert.Equal(t, "CRYPTO:BTC", queries[0].InstrumentKey)
-	assert.Equal(t, "Apple", queries[1].Query)
+	assert.Equal(t, "Apple stock", queries[1].Query)
 	assert.Equal(t, "CEDEAR:AAPL", queries[1].InstrumentKey)
-	assert.Equal(t, "AE38 Argentina", queries[2].Query)
+	assert.Equal(t, `"bonos argentinos" OR AE38`, queries[2].Query)
 	assert.Equal(t, "ARG_BOND:AE38", queries[2].InstrumentKey)
-	assert.Equal(t, "Mercado Libre", queries[3].Query)
-	assert.Empty(t, queries[3].InstrumentKey)
+	assert.Equal(t, "obligaciones negociables Argentina", queries[3].Query)
+	assert.Equal(t, "ARG_ON:AEC3D", queries[3].InstrumentKey)
+	assert.Equal(t, "LECAP OR letras Argentina", queries[4].Query)
+	assert.Equal(t, "ARG_NOTE:S31E5", queries[4].InstrumentKey)
+	assert.Equal(t, "Mercado Libre", queries[5].Query)
+	assert.Empty(t, queries[5].InstrumentKey)
 }
