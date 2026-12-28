@@ -142,6 +142,10 @@ func isDomainValidationError(err error) bool {
 		model.ErrInstrumentRequired,
 		model.ErrQuantityRequired,
 		model.ErrInvalidInstrumentKey,
+		model.ErrInvalidNewsQuery,
+		model.ErrInvalidNewsLimit,
+		model.ErrInvalidNewsProvider,
+		model.ErrInvalidMaxAssets,
 	} {
 		if errors.Is(err, target) {
 			return true

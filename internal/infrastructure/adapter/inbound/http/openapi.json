@@ -1882,6 +1882,156 @@
           }
         }
       }
+    },
+    "/api/v1/news": {
+      "get": {
+        "tags": [
+          "News"
+        ],
+        "summary": "Buscar noticias normalizadas por query",
+        "description": "Consulta concurrentemente Google News RSS, GDELT DOC 2.0 y The Guardian (opcional con `GUARDIAN_API_KEY`), deduplica por URL canónica o similitud de título y ordena de más reciente a más antigua.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "description": "Término de búsqueda (activo, ticker o tema)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "providers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "google_news"
+            },
+            "description": "Fuentes separadas por comas (default `google_news`). Usar `all` para consultar todas las fuentes configuradas o elegir entre: `google_news`, `google_news_ar`, `yahoo_finance`, `gdelt`, `guardian`, `finnhub`, `marketaux`, `alphavantage`, `gnews`, `alpaca`."
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Noticias normalizadas y estado por proveedor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetros inválidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          }
+        }
+      }
+    },
+    "/api/v1/news/portfolio": {
+      "get": {
+        "tags": [
+          "News"
+        ],
+        "summary": "Noticias relacionadas a los activos del usuario",
+        "description": "Deriva queries a partir de los holdings del usuario (`MARKET` y `MANUAL`), priorizando las posiciones de mayor valor en USD, y devuelve noticias normalizadas, deduplicadas y ordenadas de más reciente a más antigua.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "maxAssets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10,
+              "default": 5
+            }
+          },
+          {
+            "name": "providers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "google_news"
+            },
+            "description": "Fuentes separadas por comas (default `google_news`). Usar `all` para consultar todas las fuentes configuradas o elegir entre: `google_news`, `google_news_ar`, `yahoo_finance`, `gdelt`, `guardian`, `finnhub`, `marketaux`, `alphavantage`, `gnews`, `alpaca`."
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Noticias del portafolio",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetros inválidos"
+          },
+          "401": {
+            "description": "No autenticado"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4396,6 +4546,152 @@
             "$ref": "#/components/schemas/FXRatesResponse"
           },
           "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NewsArticle": {
+        "type": "object",
+        "required": [
+          "title",
+          "source_name",
+          "url",
+          "published_at",
+          "updated_at",
+          "provider",
+          "content_preview"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "source_name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "google_news",
+              "google_news_ar",
+              "yahoo_finance",
+              "gdelt",
+              "guardian",
+              "finnhub",
+              "marketaux",
+              "alphavantage",
+              "gnews",
+              "alpaca"
+            ]
+          },
+          "content_preview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "NewsProviderStatus": {
+        "type": "object",
+        "required": [
+          "provider",
+          "status",
+          "count"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "google_news",
+              "google_news_ar",
+              "yahoo_finance",
+              "gdelt",
+              "guardian",
+              "finnhub",
+              "marketaux",
+              "alphavantage",
+              "gnews",
+              "alpaca"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "skipped",
+              "rate_limited",
+              "error"
+            ]
+          },
+          "count": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "AssetNewsQuery": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "holding_name": {
+            "type": "string"
+          },
+          "instrument_key": {
+            "type": "string"
+          }
+        }
+      },
+      "NewsResponse": {
+        "type": "object",
+        "required": [
+          "articles",
+          "queries",
+          "providers",
+          "fetched_at"
+        ],
+        "properties": {
+          "articles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewsArticle"
+            }
+          },
+          "queries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetNewsQuery"
+            }
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewsProviderStatus"
+            }
+          },
+          "fetched_at": {
             "type": "string",
             "format": "date-time"
           }

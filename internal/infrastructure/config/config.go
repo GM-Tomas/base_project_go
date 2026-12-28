@@ -28,6 +28,13 @@ type Config struct {
 	AlpacaAPIKey    string
 	AlpacaAPISecret string
 	CoinGeckoAPIKey string
+	// Optional free news provider API keys: Google News RSS (global & AR), Yahoo Finance RSS, and GDELT
+	// work without keys; setting any of these (or reusing ALPACA_API_KEY/SECRET) unlocks extra providers.
+	GuardianAPIKey     string
+	FinnhubAPIKey      string
+	MarketauxAPIKey    string
+	AlphaVantageAPIKey string
+	GNewsAPIKey        string
 	// Preview is a Vercel preview deployment. The project's MONGODB_URI reaches previews too, so a preview
 	// never connects to the database (see app.BuildApp); app previews run on demo data in the browser.
 	Preview bool
@@ -57,6 +64,11 @@ func LoadConfig() Config {
 		AlpacaAPIKey:        strings.TrimSpace(os.Getenv("ALPACA_API_KEY")),
 		AlpacaAPISecret:     strings.TrimSpace(os.Getenv("ALPACA_API_SECRET")),
 		CoinGeckoAPIKey:     strings.TrimSpace(os.Getenv("COINGECKO_API_KEY")),
+		GuardianAPIKey:      strings.TrimSpace(os.Getenv("GUARDIAN_API_KEY")),
+		FinnhubAPIKey:       strings.TrimSpace(os.Getenv("FINNHUB_API_KEY")),
+		MarketauxAPIKey:     strings.TrimSpace(os.Getenv("MARKETAUX_API_KEY")),
+		AlphaVantageAPIKey:  strings.TrimSpace(os.Getenv("ALPHA_VANTAGE_API_KEY")),
+		GNewsAPIKey:         strings.TrimSpace(os.Getenv("GNEWS_API_KEY")),
 		Preview:             os.Getenv("VERCEL") != "" && vercelTarget() == "preview",
 	}
 }

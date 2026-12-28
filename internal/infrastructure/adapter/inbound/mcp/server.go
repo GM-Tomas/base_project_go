@@ -28,7 +28,8 @@ Guidelines:
 - Manual holdings: Use pricingMode="MANUAL" with valueUsd for fixed/non-market positions (real estate, plain USD bank balances, private assets).
 - Editing a holding's valueUsd or quantity records a ledger movement in the same transaction: valueChangeReason chooses MARKET (gain/loss, default), CASH_FLOW (deposit/withdrawal), or CORRECTION (adjustment).
 - Editing a debt's balanceUsd records a ledger movement: balanceChangeReason chooses CORRECTION (default), PAYMENT, CHARGE, or INTEREST.
-- Use create_holdings with dryRun=true to preview batch asset imports (e.g. from statements or screenshots) before committing.`
+- Use create_holdings with dryRun=true to preview batch asset imports (e.g. from statements or screenshots) before committing.
+- News (on-demand only): Call get_portfolio_news or search_news ONLY when the user specifically asks for news, headlines, or recent market developments related to their assets or a topic. Do NOT call news tools automatically during routine balance-sheet, valuation, or movement queries. Both default to google_news (fast, keyless); pass providers=['all'] or a custom subset (google_news_ar, yahoo_finance, finnhub, marketaux, alphavantage, gnews, guardian, gdelt, alpaca) only when the user asks to expand across more sources.`
 
 // Dependencies groups the inbound ports exposed over the Model Context Protocol.
 type Dependencies struct {
@@ -42,6 +43,7 @@ type Dependencies struct {
 	Projections  inbound.ProjectionUseCase
 	Preferences  inbound.PreferencesUseCase
 	Market       inbound.MarketUseCase
+	News         inbound.NewsUseCase
 }
 
 // NewServer builds the application's MCP server with all domain tools, resources, and prompts registered
@@ -58,6 +60,9 @@ func NewServer(deps Dependencies) *sdkmcp.Server {
 	registerTools(server, deps)
 	if deps.Market != nil {
 		registerMarketTools(server, deps)
+	}
+	if deps.News != nil {
+		registerNewsTools(server, deps)
 	}
 	registerResourcesAndPrompts(server, deps)
 
@@ -180,6 +185,10 @@ func isDomainValidationError(err error) bool {
 		model.ErrInstrumentRequired,
 		model.ErrQuantityRequired,
 		model.ErrInvalidInstrumentKey,
+		model.ErrInvalidNewsQuery,
+		model.ErrInvalidNewsLimit,
+		model.ErrInvalidNewsProvider,
+		model.ErrInvalidMaxAssets,
 	} {
 		if errors.Is(err, target) {
 			return true

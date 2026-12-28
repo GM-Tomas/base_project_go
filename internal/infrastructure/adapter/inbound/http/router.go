@@ -25,6 +25,7 @@ type RouterParams struct {
 	AssetClassHandler  *AssetClassHandler
 	WealthHandler      *WealthHandler
 	MarketHandler      *MarketHandler
+	NewsHandler        *NewsHandler
 	SwaggerHandler     *SwaggerHandler
 	MCPHandler         http.Handler
 	DocsPassword       string // non-empty = docs behind basic auth (user "docs")
@@ -178,6 +179,14 @@ func NewRouter(params RouterParams) http.Handler {
 					r.Get("/fx", params.MarketHandler.GetFXRates)
 					r.Get("/quotes", params.MarketHandler.GetQuotes)
 					r.Get("/portfolio-quotes", params.MarketHandler.GetPortfolioQuotes)
+				})
+			}
+
+			// Asset & Portfolio News
+			if params.NewsHandler != nil {
+				r.Route("/news", func(r chi.Router) {
+					r.Get("/", params.NewsHandler.SearchNews)
+					r.Get("/portfolio", params.NewsHandler.GetPortfolioNews)
 				})
 			}
 		})

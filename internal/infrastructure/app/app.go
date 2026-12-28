@@ -13,6 +13,7 @@ import (
 	"github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/http/middleware"
 	mcpAdapter "github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/inbound/mcp"
 	"github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/outbound/marketdata"
+	"github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/outbound/news"
 	mongopersistence "github.com/GM-Tomas/base_project_go/internal/infrastructure/adapter/outbound/persistence/mongo"
 	"github.com/GM-Tomas/base_project_go/internal/infrastructure/config"
 )
@@ -23,12 +24,22 @@ type App struct {
 }
 
 func BuildApp(ctx context.Context, cfg config.Config) (*App, error) {
-	return BuildAppWithMarketProvider(ctx, cfg, nil)
+	return BuildAppWithProviders(ctx, cfg, nil, nil)
 }
 
 // BuildAppWithMarketProvider builds the full application, using provider when non-nil (for tests) or the
 // default CompositeProvider (Binance, CoinGecko, DolarAPI, CriptoYa, Data912, BYMAData, Alpaca, Yahoo).
 func BuildAppWithMarketProvider(ctx context.Context, cfg config.Config, provider outbound.MarketDataProvider) (*App, error) {
+	return BuildAppWithProviders(ctx, cfg, provider, nil)
+}
+
+// BuildAppWithProviders builds the full application with optional market and news provider overrides (for tests).
+func BuildAppWithProviders(
+	ctx context.Context,
+	cfg config.Config,
+	provider outbound.MarketDataProvider,
+	newsProviders []outbound.NewsProvider,
+) (*App, error) {
 	// What every deployment's router has, previews included.
 	routes := appHttp.RouterParams{
 		AllowedOrigins: cfg.AllowedOrigins,
@@ -81,6 +92,19 @@ func BuildAppWithMarketProvider(ctx context.Context, cfg config.Config, provider
 	platformRepo.WithValuator(marketService)
 	wealthAggAdapter.WithValuator(marketService)
 
+	if newsProviders == nil {
+		newsProviders = news.NewDefaultProviders(news.DefaultConfig{
+			GuardianAPIKey:     cfg.GuardianAPIKey,
+			FinnhubAPIKey:      cfg.FinnhubAPIKey,
+			MarketauxAPIKey:    cfg.MarketauxAPIKey,
+			AlphaVantageAPIKey: cfg.AlphaVantageAPIKey,
+			GNewsAPIKey:        cfg.GNewsAPIKey,
+			AlpacaAPIKey:       cfg.AlpacaAPIKey,
+			AlpacaAPISecret:    cfg.AlpacaAPISecret,
+		})
+	}
+	newsService := appService.NewNewsService(newsProviders, holdingRepo, marketService, appService.RealClock)
+
 	// Application Services
 	holdingService := appService.NewHoldingService(transactions, holdingRepo, platformRepo, classSettingsRepo, movementRepo, quotaRepo, appService.RealClock).
 		WithValuator(marketService)
@@ -109,6 +133,7 @@ func BuildAppWithMarketProvider(ctx context.Context, cfg config.Config, provider
 	routes.AssetClassHandler = appHttp.NewAssetClassHandler(assetClassService)
 	routes.WealthHandler = appHttp.NewWealthHandler(wealthService, snapshotService, projectionService)
 	routes.MarketHandler = appHttp.NewMarketHandler(marketService)
+	routes.NewsHandler = appHttp.NewNewsHandler(newsService)
 	routes.SwaggerHandler = appHttp.NewSwaggerHandler()
 	routes.MCPHandler = mcpAdapter.NewHTTPHandler(mcpAdapter.NewServer(mcpAdapter.Dependencies{
 		Wealth:       wealthService,
@@ -121,6 +146,7 @@ func BuildAppWithMarketProvider(ctx context.Context, cfg config.Config, provider
 		Projections:  projectionService,
 		Preferences:  preferencesService,
 		Market:       marketService,
+		News:         newsService,
 	}))
 
 	// Supabase JWT validation. The JWKS is fetched lazily, so this works offline too.

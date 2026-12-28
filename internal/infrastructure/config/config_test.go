@@ -50,3 +50,23 @@ func TestMCPConfigParsing(t *testing.T) {
 		t.Fatalf("MCPAllowedClientIDs = %v, want [chatgpt-client claude-client]", cfg.MCPAllowedClientIDs)
 	}
 }
+
+func TestNewsAPIKeysConfig(t *testing.T) {
+	t.Setenv("GUARDIAN_API_KEY", "  guardian-test-key  ")
+	t.Setenv("FINNHUB_API_KEY", " finnhub-key ")
+	t.Setenv("MARKETAUX_API_KEY", " marketaux-key ")
+	t.Setenv("ALPHA_VANTAGE_API_KEY", " av-key ")
+	t.Setenv("GNEWS_API_KEY", " gnews-key ")
+	cfg := LoadConfig()
+	if cfg.GuardianAPIKey != "guardian-test-key" ||
+		cfg.FinnhubAPIKey != "finnhub-key" ||
+		cfg.MarketauxAPIKey != "marketaux-key" ||
+		cfg.AlphaVantageAPIKey != "av-key" ||
+		cfg.GNewsAPIKey != "gnews-key" {
+		t.Fatalf("unexpected news keys: %+v", cfg)
+	}
+	t.Setenv("GUARDIAN_API_KEY", "")
+	if got := LoadConfig().GuardianAPIKey; got != "" {
+		t.Fatalf("GuardianAPIKey = %q, want empty", got)
+	}
+}
